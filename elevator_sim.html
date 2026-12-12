@@ -74,7 +74,13 @@
     <div class="row"><label>入口→电梯口步行下限（秒）</label><input id="walkMin" type="number" value="2" step="0.5" min="0"></div>
     <div class="row"><label>入口→电梯口步行上限（秒）</label><input id="walkMax" type="number" value="6" step="0.5" min="0"></div>
     <div class="row"><label>模拟时长（秒）</label><input id="duration" type="number" value="600" min="60" step="60"></div>
-    <div class="row"><label>随机种子</label><input id="seed" type="number" value="20261212"></div>
+    <div class="row"><label>随机种子</label>
+      <span style="display:flex;gap:4px">
+        <input id="seed" type="number" value="20261212" style="width:100px">
+        <button id="btnDice" class="sec" title="换一个新种子" style="padding:4px 8px">🎲</button>
+      </span>
+    </div>
+    <div class="row"><label style="white-space:normal">每次运行随机化种子</label><input id="randSeed" type="checkbox" checked style="width:auto"></div>
 
     <h2>方案专属参数</h2>
     <div class="row"><label>① 按钮响应延迟（秒）</label><input id="pressDelay" type="number" value="1.5" step="0.1" min="0"></div>
@@ -698,7 +704,11 @@ function frame(){
   }
   requestAnimationFrame(frame);
 }
+function rollSeed(){$("seed").value=1+Math.floor(Math.random()*0x7fffffff);}
+$("btnDice").onclick=rollSeed;
+function maybeRollSeed(){if($("randSeed").checked)rollSeed();}
 function startLive(){
+  maybeRollSeed();
   const cfg=readCfg();
   const scheme=+document.querySelector("input[name=scheme]:checked").value;
   const sched=genSchedule(cfg,mulberry32(cfg.seed));
@@ -707,6 +717,7 @@ function startLive(){
   live={sims:[sim],running:true};
 }
 function startParallel(){
+  maybeRollSeed();
   const cfg=readCfg();
   const sched=genSchedule(cfg,mulberry32(cfg.seed));
   live={sims:[1,2,3,4].map(sc=>new Sim(cfg,sc,mulberry32(cfg.seed*10+sc),cloneSchedule(sched,sc))),running:true};
@@ -801,7 +812,7 @@ function renderResults(results,cfg){
      <td>${fmt(s.dist,0)}</td><td>${s.stops}</td>
      <td>${(scheme===2||scheme===4)?s.ghosts:"-"}</td><td>${scheme===4?s.mispredict:"-"}</td></tr>`).join("");
   $("tableWrap").innerHTML=
-    `<table><tr><th>方案（客流 ${results[0].sim.schedule.length} 人 / ${cfg.duration}s）</th>
+    `<table><tr><th>方案（客流 ${results[0].sim.schedule.length} 人 / ${cfg.duration}s / 种子 ${cfg.seed}）</th>
      <th>完成人数</th><th>平均等待(s)</th><th>P95等待(s)</th><th>最大等待(s)</th>
      <th>平均乘梯(s)</th><th>平均全程(s)</th><th>总行程(层)</th><th>停靠次数</th><th>幽灵召唤</th><th>误预测(人)</th></tr>${rows}</table>`;
   const series=k=>results.map(({scheme,stats})=>({name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],values:[stats[k]]}));
@@ -837,6 +848,7 @@ function renderResults(results,cfg){
   $("results").scrollIntoView({behavior:"smooth"});
 }
 $("btnCompare").onclick=()=>{
+  maybeRollSeed();
   const cfg=readCfg();
   $("liveStats").textContent="正在批量运行三种方案…";
   setTimeout(()=>{
