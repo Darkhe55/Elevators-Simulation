@@ -2,15 +2,19 @@
 const{Worker,isMainThread,workerData,parentPort}=require('worker_threads');
 const fs=require('fs');
 const os=require('os');
-// 支持参数：--seeds=10000 --fn=0.03 --fp=1 --acc=0.9 --out=experiment_10k
+// 支持参数：--seeds=10000 --fn=0.03 --fp=1 --acc=0.9 --wmin=2 --wmax=6 --wcap=5 --dm=2 --rate=12 --out=experiment_10k
 const ARG=Object.fromEntries(process.argv.slice(2).map(s=>s.replace(/^--/,"").split("=")));
 const BASE={floors:15,elevCount:2,capacity:10,speed:1.5,doorTime:5,perPerson:0.8,
-  ratePerMin:15,mode:"mix",duration:600,pressDelay:1.5,
+  ratePerMin:ARG.rate!==undefined?+ARG.rate:12,mode:"mix",duration:600,pressDelay:1.5,
   fpRate:ARG.fp!==undefined?+ARG.fp:0.01,
   fnRate:ARG.fn!==undefined?+ARG.fn:0.03,
   detectDelay:4,
   accuracy:ARG.acc!==undefined?+ARG.acc:0.9,
-  walkMin:2,walkMax:6,emptyStopCap:3,dt:0.1};
+  walkMin:ARG.wmin!==undefined?+ARG.wmin:2,
+  walkMax:ARG.wmax!==undefined?+ARG.wmax:6,
+  waitForCap:ARG.wcap!==undefined?+ARG.wcap:5,
+  doorMove:ARG.dm!==undefined?+ARG.dm:2,
+  emptyStopCap:3,dt:0.1};
 const TOTAL=+ARG.seeds||10000;
 const OUT=ARG.out||"experiment_10k";
 
@@ -38,15 +42,16 @@ const scripts=[...html.matchAll(/<script>\n([\s\S]*?)<\/script>/g)].map(m=>m[1])
 const engine=scripts[0]+"\n"+scripts[1];
 const NW=Math.min(14,os.cpus().length),chunk=Math.ceil(TOTAL/NW);
 const t0=Date.now();
-let finishedWorkers=0;const allRows=[];
+let finishedWorkers=0,spawned=0;const allRows=[];
 for(let w=0;w<NW;w++){
   const start=w*chunk+1,end=Math.min(TOTAL,(w+1)*chunk);
   if(start>end)break;
+  spawned++;
   const worker=new Worker(__filename,{workerData:{engine,base:BASE,start,end}});
   worker.on('message',rows=>{allRows.push(...rows);});
   worker.on('error',e=>{console.error(e);process.exit(1);});
   worker.on('exit',()=>{
-    if(++finishedWorkers<NW)return;
+    if(++finishedWorkers<spawned)return;
     allRows.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
     // CSV
     const head="seed,scheme,passengers,avgWait,p95Wait,maxWait,avgRide,avgTotal,dist,stops,ghosts,mispredict,finished";
@@ -87,8 +92,8 @@ for(let w=0;w<NW;w++){
 
 ## 实验设置
 - 实验次数：**${TOTAL} 个不同种子 × 4 方案 = ${TOTAL*4} 次仿真**（同种子内四方案共享同一客流序列）
-- 参数：15 层 / 双梯 / 载客 10 / 速度 1.5 层每秒 / 开关门 5s + 0.8s每人 / 空停封顶 3s
-- 客流：混合模式，泊松到达 15 人/分钟，步行 2-6s，时长 600s
+- 参数：15 层 / 双梯 / 载客 10 / 速度 1.5 层每秒 / 开关门 5s + 0.8s每人 / 门全行程 ${BASE.doorMove}s / 空停封顶 3s
+- 客流：混合模式，泊松到达 ${BASE.ratePerMin} 人/分钟，步行 ${BASE.walkMin}-${BASE.walkMax}s，时长 600s；感应候客上限 ${BASE.waitForCap}s
 - 方案二/四：误识别 ${(BASE.fpRate*100)}%（按客流触发幽灵召唤），漏识别 ${(BASE.fnRate*100)}%（补检 4s）；方案四目的层预测准确率 ${BASE.accuracy*100}%
 - 耗时 ${((Date.now()-t0)/1000).toFixed(0)}s（${NW} 线程并行），原始数据见 ${OUT}.csv
 
@@ -127,10 +132,15 @@ for(let w=0;w<NW;w++){
 - 未完成实验数（超载卡死检查）：方案一 ${perSc[1].unfinished} / 方案二 ${perSc[2].unfinished} / 方案三 ${perSc[3].unfinished} / 方案四 ${perSc[4].unfinished}
 
 ## 结论
-1. **方案一（按钮召唤）平均等待与胜率双第一**：平均等待 ${f(perSc[1].avgWait.mean)}s、胜率 ${f(winWait[1]/TOTAL*100,1)}%；方案二以等待时间小幅劣化（+${f((perSc[2].avgWait.mean/perSc[1].avgWait.mean-1)*100,1)}%）换取电梯总行程减少 ${f((1-perSc[2].dist.mean/perSc[1].dist.mean)*100,1)}%（能耗代理），并承担幽灵召唤与漏识别的代价。
+`;
+    const bestMean=[1,2,3,4].reduce((a,b)=>perSc[a].avgWait.mean<=perSc[b].avgWait.mean?a:b);
+    const bestWin=[1,2,3,4].reduce((a,b)=>winWait[a]>=winWait[b]?a:b);
+    const d21=(perSc[2].avgWait.mean/perSc[1].avgWait.mean-1)*100;
+    const dDist=(1-perSc[2].dist.mean/perSc[1].dist.mean)*100;
+    md+=`1. **${NAMES[bestMean]}平均等待最短**（${f(perSc[bestMean].avgWait.mean)}s），**${NAMES[bestWin]}胜率最高**（${f(winWait[bestWin]/TOTAL*100,1)}%）；方案二相对方案一：平均等待${d21<=0?"缩短":"增加"} ${f(Math.abs(d21),1)}%，电梯总行程${dDist>=0?"减少":"增加"} ${f(Math.abs(dDist),1)}%（能耗代理），同时承担幽灵召唤与漏识别的代价。
 2. **方案三（单双层分梯）稳定垫底**：平均等待 ${f(perSc[3].avgWait.mean)}s，胜率仅 ${f(winWait[3]/TOTAL*100,1)}%，运力减半的结构性劣势无法靠调度弥补。
 3. **方案四（目的层预约，90% 准确）净收益为负**：${f(better42.worse/TOTAL*100,1)}% 的种子下劣于方案二；误预测导致的错停绕路代价超过预知带来的分配优化。
-4. 单次固定种子的排名与万次统计可能不同（本仓库历史实验中默认种子曾显示方案二最优）——**结论应以多种子统计为准**。
+4. 单次固定种子的排名与万次统计可能不同——**结论应以多种子统计为准**。
 `;
     fs.writeFileSync(OUT+'_report.md',md);
     console.log("完成:",allRows.length,"行 →",OUT+".csv +",OUT+"_report.md, 耗时",((Date.now()-t0)/1000).toFixed(1),"s");

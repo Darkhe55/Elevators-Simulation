@@ -60,9 +60,11 @@
     <div class="row"><label>开关门基础时间（秒）</label><input id="doorTime" type="number" value="5" step="0.5" min="1"></div>
     <div class="row"><label>每人乘降附加（秒）</label><input id="perPerson" type="number" value="0.8" step="0.1" min="0"></div>
     <div class="row"><label>空停封顶（秒，无人上下且有乘客）</label><input id="emptyStopCap" type="number" value="3" step="0.5" min="0"></div>
+    <div class="row"><label>感应候客上限（秒，为步行中的乘客留门）</label><input id="waitForCap" type="number" value="5" step="0.5" min="0"></div>
+    <div class="row"><label>门全行程时间（秒，关门/重开）</label><input id="doorMove" type="number" value="2" step="0.5" min="0.5"></div>
 
     <h2>客流参数</h2>
-    <div class="row"><label>到达率（人/分钟）</label><input id="rate" type="number" value="15" min="1" max="300"></div>
+    <div class="row"><label>到达率（人/分钟）</label><input id="rate" type="number" value="12" min="1" max="300"></div>
     <div class="row"><label>人员分布模式</label>
       <select id="mode">
         <option value="uppeak">早高峰（上行为主）</option>
@@ -144,6 +146,8 @@ function readCfg(){
     doorTime:Math.max(1,+$("doorTime").value||5),
     perPerson:Math.max(0,+$("perPerson").value||0.8),
     emptyStopCap:Math.max(0,+$("emptyStopCap").value||3),
+    waitForCap:Math.max(0,+$("waitForCap").value||0),
+    doorMove:Math.max(0.5,+$("doorMove").value||2),
     ratePerMin:Math.max(0.5,+$("rate").value||15),
     mode:$("mode").value,
     duration:Math.max(60,+$("duration").value||600),
@@ -215,8 +219,8 @@ class Sim{
     this.calls=new Map();this.pendingCalls=[];this.walking=[];
     this.elevators=[];
     for(let i=0;i<this.elevCount;i++)
-      this.elevators.push({id:i,pos:1,dir:0,target:null,state:"idle",doorT:0,doorTotal:1,stops:new Map(),onboard:[],dist:0,stopCount:0});
-    this.done=[];this.ghostCount=0;this.mispredict=0;
+      this.elevators.push({id:i,pos:1,dir:0,target:null,state:"idle",doorT:0,doorTotal:1,doorPhase:"dwell",doorPos:0,stops:new Map(),onboard:[],dist:0,stopCount:0});
+    this.done=[];this.ghostCount=0;this.mispredict=0;this.reopens=0;
     this.nextReassign=1;this.nextSample=0;this.queueHist=[];
     this.finished=false;this.finishT=null;
   }
@@ -450,6 +454,70 @@ class Sim{
       else if(mine)this.unassign(c); // 未上完（如容量不足），重新挂起等待再分配
     }
   }
+  /* 门全开候客期间：新到电梯口的乘客（按钮/感应，召唤指派给本梯）直接登梯；
+     感应方案为步行即将到达的乘客延长停留（上限 waitForCap） */
+  dwellBoard(e){
+    const cfg=this.cfg,floor=Math.round(e.pos),sdir=e.dir;
+    if(e.onboard.length>=cfg.capacity)return;
+    let b=this.boardFrom(e,floor,sdir);
+    if(b>0)this.clearServedCalls(e,floor,sdir);
+    const beyond=[...e.stops.keys()].some(f=>sdir>0?f>floor:f<floor);
+    if(!beyond){ // 方向尽头：捎带反向乘客（电梯换向）
+      const b2=this.boardFrom(e,floor,-sdir,true);
+      if(b2>0){b+=b2;this.clearServedCalls(e,floor,-sdir,true);}
+    }
+    if(b>0){ // 乘客进梯占用时间，停留相应延长
+      e.doorT=Math.max(e.doorT,cfg.perPerson*b);
+      e.doorTotal=Math.max(e.doorTotal,e.doorT);
+    }
+    if(this.sensor&&cfg.waitForCap>0){
+      let rem=Infinity;
+      for(const w of this.walking){
+        const p=w.p;
+        if(p.origin!==floor)continue;
+        const c=this.calls.get(this.callKey(floor,p.dir,p.needElev));
+        if(!c||c.assigned!==e.id)continue;
+        rem=Math.min(rem,w.ready-this.t);
+      }
+      if(rem>0&&rem<=cfg.waitForCap)e.doorT=Math.max(e.doorT,rem+cfg.perPerson);
+    }
+    const stop=e.stops.get(floor);
+    if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
+  }
+  /* 关门途中：有乘客赶到（按下按钮/被感应，召唤指派给本梯）则重新开门。
+     重开时长与门已关闭程度成正比：门关闭程度越小，重新打开越快 */
+  tryReopen(e){
+    const cfg=this.cfg,floor=Math.round(e.pos),sdir=e.dir;
+    if(e.onboard.length>=cfg.capacity)return false;
+    let boarded=this.boardFrom(e,floor,sdir);
+    if(boarded>0)this.clearServedCalls(e,floor,sdir);
+    const beyond=[...e.stops.keys()].some(f=>sdir>0?f>floor:f<floor);
+    if(!beyond){
+      const b=this.boardFrom(e,floor,-sdir,true);
+      if(b>0){boarded+=b;this.clearServedCalls(e,floor,-sdir,true);}
+    }
+    let holdFor=0; // 感应：步行即将到达的乘客 → 重新开门并留门
+    if(this.sensor&&cfg.waitForCap>0){
+      let rem=Infinity;
+      for(const w of this.walking){
+        const p=w.p;
+        if(p.origin!==floor)continue;
+        const c=this.calls.get(this.callKey(floor,p.dir,p.needElev));
+        if(!c||c.assigned!==e.id)continue;
+        rem=Math.min(rem,w.ready-this.t);
+      }
+      if(rem>0&&rem<=cfg.waitForCap)holdFor=rem+cfg.perPerson;
+    }
+    if(boarded===0&&holdFor===0)return false;
+    this.reopens++;
+    const reopen=(1-e.doorPos)*cfg.doorMove;
+    e.doorPos=1;e.doorPhase="dwell";
+    e.doorT=Math.max(reopen+cfg.perPerson*boarded,holdFor);
+    e.doorTotal=Math.max(e.doorTotal,e.doorT);
+    const stop=e.stops.get(floor);
+    if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
+    return true;
+  }
   arrive(e){
     e.state="doors";
     const floor=Math.round(e.pos);e.pos=floor;
@@ -485,7 +553,20 @@ class Sim{
     let doorT=this.cfg.doorTime+this.cfg.perPerson*(alight+boarded);
     // 无人上下且轿厢内有乘客（其目的地不在本层）：无效停层，停靠时长封顶
     if(alight===0&&boarded===0&&e.onboard.length>0)doorT=Math.min(doorT,this.cfg.emptyStopCap);
-    e.doorT=doorT;e.doorTotal=doorT;
+    // 感应方案：有乘客正步行赶来（其召唤已指派给本梯且本梯未满员），
+    // 为其留门等待（上限 waitForCap），避免电梯在乘客到达前几秒空跑
+    if(this.sensor&&this.cfg.waitForCap>0&&e.onboard.length<this.cfg.capacity){
+      let rem=Infinity;
+      for(const w of this.walking){
+        const p=w.p;
+        if(p.origin!==floor)continue;
+        const c=this.calls.get(this.callKey(floor,p.dir,p.needElev));
+        if(!c||c.assigned!==e.id)continue;
+        rem=Math.min(rem,w.ready-this.t);
+      }
+      if(rem>0&&rem<=this.cfg.waitForCap)doorT=Math.max(doorT,rem);
+    }
+    e.doorT=doorT;e.doorTotal=doorT;e.doorPhase="dwell";e.doorPos=1;
     e.stopCount++;
     stop=e.stops.get(floor);
     if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
@@ -536,8 +617,20 @@ class Sim{
     for(const e of this.elevators){
       this.skipHallStopsIfFull(e);
       if(e.state==="doors"){
-        e.doorT-=dt;
-        if(e.doorT<=0){if(e.stops.size)this.chooseTarget(e);else{e.state="idle";e.dir=0;}}
+        if(e.doorPhase==="closing"){
+          // 关门途中：有人赶到则重新开门（按钮/感应），否则门继续关闭
+          if(!this.tryReopen(e)){
+            e.doorPos-=dt/cfg.doorMove;
+            if(e.doorPos<=0){
+              e.doorPos=0;
+              if(e.stops.size)this.chooseTarget(e);else{e.state="idle";e.dir=0;}
+            }
+          }
+        }else{ // dwell：门全开候客，赶到的乘客直接登梯
+          e.doorT-=dt;
+          if(e.dir!==0)this.dwellBoard(e);
+          if(e.doorT<=0)e.doorPhase="closing";
+        }
       }else if(e.state==="moving"){
         const stepLen=cfg.speed*dt,d=e.target-e.pos;
         if(Math.abs(d)<=stepLen){e.pos=e.target;e.dist+=Math.abs(d);this.arrive(e);}
@@ -659,7 +752,12 @@ function drawSim(sim,ox,oy,W,H,compact){
     const carH=Math.min(rowH*0.86,compact?18:30);
     ctx.fillStyle=e.state==="doors"?"#ffd166":(e.state==="moving"?"#4c9aff":"#5b6577");
     ctx.fillRect(sx+2,cy-carH,shaftW-4,carH);
-    ctx.fillStyle="#14171c";ctx.font="bold "+(compact?"9px":"11px")+" Consolas";ctx.textAlign="center";
+    if(e.doorPos>0){ // 门缝：doorPos 越大门开越大（关门途中可看到逐渐合拢）
+      const gw=(shaftW-4)*0.72*e.doorPos;
+      ctx.fillStyle="#14171c";
+      ctx.fillRect(sx+2+(shaftW-4-gw)/2,cy-carH,gw,carH);
+    }
+    ctx.fillStyle=e.doorPos>0?"#dfe5ee":"#14171c";ctx.font="bold "+(compact?"9px":"11px")+" Consolas";ctx.textAlign="center";
     let label=e.onboard.length+"/"+cfg.capacity;
     if(e.dir===UP)label="▲"+label;else if(e.dir===DOWN)label="▼"+label;
     ctx.fillText(label,sx+shaftW/2,cy-carH/2+3);
