@@ -259,7 +259,9 @@ class Sim{
     if(floor===this.cfg.floors)dir=DOWN;
     const key=this.callKey(floor,dir,needElev);
     let c=this.calls.get(key);
-    if(c){if(!ghost)c.count++;return c;}
+    // 真实乘客登记并入幽灵召唤时，召唤转为真实（否则电梯停靠会按幽灵召唤
+    // 无条件清除它，导致步行中/队列里的真实乘客永久失去召唤而滞留）
+    if(c){if(!ghost){c.count++;c.ghost=false;}return c;}
     c={key,floor,dir,ghost,needElev,predDest,count:ghost?0:1,assigned:-1};
     this.calls.set(key,c);
     this.assign(c);
@@ -297,6 +299,16 @@ class Sim{
   /* ---- 最优效率求解：对所有活跃召唤做全局分配（小规模枚举 + 迟滞防抖），
          模拟电梯微电脑的周期性重规划；方案三楼层固定分梯，无需优化 ---- */
   optimize(){
+    // 安全网：有乘客等待却无对应召唤时补登记（防御召唤生命周期漏洞）
+    const cfg0=this.cfg;
+    for(let f=1;f<=cfg0.floors;f++)for(const d of[UP,DOWN]){
+      const q=this.waiting[f][d];
+      if(!q.length)continue;
+      if(this.scheme===3){
+        for(const g of new Set(q.map(p=>p.needElev)))
+          if(!this.calls.has(this.callKey(f,d,g)))this.registerCall(f,d,false,g);
+      }else if(!this.calls.has(this.callKey(f,d,-1)))this.registerCall(f,d,false,-1);
+    }
     const calls=[...this.calls.values()];
     // 方案三楼层固定分梯：不做全局优化，仅重试未挂接召唤
     // （满员失败的召唤在该电梯腾出空位后重新挂回）
