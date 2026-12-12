@@ -84,7 +84,7 @@
 
     <h2>方案专属参数</h2>
     <div class="row"><label>① 按钮响应延迟（秒）</label><input id="pressDelay" type="number" value="1.5" step="0.1" min="0"></div>
-    <div class="row"><label>② 误识别（幽灵召唤/分钟）</label><input id="fpRate" type="number" value="1" step="0.1" min="0"></div>
+    <div class="row"><label>② 误识别概率（%，按客流）</label><input id="fpRate" type="number" value="1" step="0.1" min="0" max="100"></div>
     <div class="row"><label>② 漏识别概率（%）</label><input id="fnRate" type="number" value="3" step="0.5" min="0" max="100"></div>
     <div class="row"><label>② 漏识别补检延迟（秒）</label><input id="detectDelay" type="number" value="4" step="0.5" min="0"></div>
     <div class="row"><label>④ 目的层预测准确率（%）</label><input id="accRate" type="number" value="90" step="1" min="0" max="100"></div>
@@ -151,7 +151,7 @@ function readCfg(){
     walkMax:Math.max(Math.max(0,+$("walkMin").value||0),Math.max(0,+$("walkMax").value||0)),
     seed:+$("seed").value||1,
     pressDelay:Math.max(0,+$("pressDelay").value||0),
-    fpPerMin:Math.max(0,+$("fpRate").value||0),
+    fpRate:Math.max(0,+$("fpRate").value||0)/100,
     fnRate:Math.max(0,+$("fnRate").value||0)/100,
     detectDelay:Math.max(0,+$("detectDelay").value||0),
     accuracy:Math.min(100,Math.max(0,+$("accRate").value===0?0:(+$("accRate").value||90)))/100,
@@ -217,11 +217,9 @@ class Sim{
     for(let i=0;i<this.elevCount;i++)
       this.elevators.push({id:i,pos:1,dir:0,target:null,state:"idle",doorT:0,doorTotal:1,stops:new Map(),onboard:[],dist:0,stopCount:0});
     this.done=[];this.ghostCount=0;this.mispredict=0;
-    this.nextGhost=(this.sensor&&cfg.fpPerMin>0)?this.expDelay(cfg.fpPerMin):Infinity;
     this.nextReassign=1;this.nextSample=0;this.queueHist=[];
     this.finished=false;this.finishT=null;
   }
-  expDelay(perMin){return this.t+(-Math.log(1-this.rng()))/(perMin/60);}
   callKey(f,d,g){return f+":"+d+":"+g;}
   legElev(leg){ // 方案三：奇数层→0号梯，偶数层→1号梯（1楼两梯均可）
     const f=leg.from===1?leg.to:leg.from;
@@ -245,6 +243,13 @@ class Sim{
     if(this.sensor){ // 感应登记（含漏识别补检）：乘客还在步行，电梯可能已被提前召来
       const detT=this.t+(this.rng()<this.cfg.fnRate?this.cfg.detectDelay:0);
       this.pendingCalls.push({time:detT,p,kind:"sensor"});
+      // 误识别：按客流概率触发一次空响应（幽灵召唤），错误随客流事件发生而非固定频率
+      if(this.rng()<this.cfg.fpRate){
+        const gf=1+Math.floor(this.rng()*this.cfg.floors);
+        const gd=gf===1?UP:(gf===this.cfg.floors?DOWN:(this.rng()<0.5?UP:DOWN));
+        this.registerCall(gf,gd,true);
+        this.ghostCount++;
+      }
     }
   }
   /* 步行到达电梯口：进入候梯队列；同时可手动按按钮（识别方案的兜底，
@@ -521,14 +526,6 @@ class Sim{
         this.pendingCalls.splice(i,1);
       }
       else i++;
-    }
-    // 方案二：误识别幽灵召唤
-    if(this.t>=this.nextGhost&&this.t<cfg.duration){
-      const f=1+Math.floor(this.rng()*cfg.floors);
-      const d=f===1?UP:(f===cfg.floors?DOWN:(this.rng()<0.5?UP:DOWN));
-      this.registerCall(f,d,true);
-      this.ghostCount++;
-      this.nextGhost=this.expDelay(cfg.fpPerMin);
     }
     // 周期运行最优求解器（微电脑重规划，每秒一次）
     if(this.t>=this.nextReassign){

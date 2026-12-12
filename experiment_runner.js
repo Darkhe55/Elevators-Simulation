@@ -2,17 +2,24 @@
 const{Worker,isMainThread,workerData,parentPort}=require('worker_threads');
 const fs=require('fs');
 const os=require('os');
+// 支持参数：--seeds=10000 --fn=0.03 --fp=1 --acc=0.9 --out=experiment_10k
+const ARG=Object.fromEntries(process.argv.slice(2).map(s=>s.replace(/^--/,"").split("=")));
 const BASE={floors:15,elevCount:2,capacity:10,speed:1.5,doorTime:5,perPerson:0.8,
-  ratePerMin:15,mode:"mix",duration:600,pressDelay:1.5,fpPerMin:1,fnRate:0.03,
-  detectDelay:4,accuracy:0.9,walkMin:2,walkMax:6,emptyStopCap:3,dt:0.1};
-const TOTAL=10000;
+  ratePerMin:15,mode:"mix",duration:600,pressDelay:1.5,
+  fpRate:ARG.fp!==undefined?+ARG.fp:0.01,
+  fnRate:ARG.fn!==undefined?+ARG.fn:0.03,
+  detectDelay:4,
+  accuracy:ARG.acc!==undefined?+ARG.acc:0.9,
+  walkMin:2,walkMax:6,emptyStopCap:3,dt:0.1};
+const TOTAL=+ARG.seeds||10000;
+const OUT=ARG.out||"experiment_10k";
 
 if(!isMainThread){
   const E=new Function(workerData.engine+"\n;return {Sim,genSchedule,mulberry32,cloneSchedule,computeStats};")();
   const{Sim,genSchedule,mulberry32,cloneSchedule,computeStats}=E;
   const rows=[];
   for(let seed=workerData.start;seed<=workerData.end;seed++){
-    const cfg=Object.assign({},BASE,{seed});
+    const cfg=Object.assign({},workerData.base,{seed});
     const sched=genSchedule(cfg,mulberry32(cfg.seed));
     for(const sc of[1,2,3,4]){
       const sim=new Sim(cfg,sc,mulberry32(cfg.seed*10+sc),cloneSchedule(sched,sc));
@@ -35,7 +42,7 @@ let finishedWorkers=0;const allRows=[];
 for(let w=0;w<NW;w++){
   const start=w*chunk+1,end=Math.min(TOTAL,(w+1)*chunk);
   if(start>end)break;
-  const worker=new Worker(__filename,{workerData:{engine,start,end}});
+  const worker=new Worker(__filename,{workerData:{engine,base:BASE,start,end}});
   worker.on('message',rows=>{allRows.push(...rows);});
   worker.on('error',e=>{console.error(e);process.exit(1);});
   worker.on('exit',()=>{
@@ -43,7 +50,7 @@ for(let w=0;w<NW;w++){
     allRows.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
     // CSV
     const head="seed,scheme,passengers,avgWait,p95Wait,maxWait,avgRide,avgTotal,dist,stops,ghosts,mispredict,finished";
-    fs.writeFileSync('experiment_10k.csv',head+"\n"+allRows.map(r=>r.join(",")).join("\n"));
+    fs.writeFileSync(OUT+'.csv',head+"\n"+allRows.map(r=>r.join(",")).join("\n"));
     // 聚合统计
     const bySc={1:[],2:[],3:[],4:[]};
     for(const r of allRows)bySc[r[1]].push(r);
@@ -82,8 +89,8 @@ for(let w=0;w<NW;w++){
 - 实验次数：**${TOTAL} 个不同种子 × 4 方案 = ${TOTAL*4} 次仿真**（同种子内四方案共享同一客流序列）
 - 参数：15 层 / 双梯 / 载客 10 / 速度 1.5 层每秒 / 开关门 5s + 0.8s每人 / 空停封顶 3s
 - 客流：混合模式，泊松到达 15 人/分钟，步行 2-6s，时长 600s
-- 方案二/四：幽灵召唤 1 次/分钟，漏识别 3%（补检 4s）；方案四目的层预测准确率 90%
-- 耗时 ${((Date.now()-t0)/1000).toFixed(0)}s（${NW} 线程并行），原始数据见 experiment_10k.csv
+- 方案二/四：误识别 ${(BASE.fpRate*100)}%（按客流触发幽灵召唤），漏识别 ${(BASE.fnRate*100)}%（补检 4s）；方案四目的层预测准确率 ${BASE.accuracy*100}%
+- 耗时 ${((Date.now()-t0)/1000).toFixed(0)}s（${NW} 线程并行），原始数据见 ${OUT}.csv
 
 ## 核心指标统计（万次均值 ± 标准差）
 
@@ -125,8 +132,8 @@ for(let w=0;w<NW;w++){
 3. **方案四（目的层预约，90% 准确）净收益为负**：${f(better42.worse/TOTAL*100,1)}% 的种子下劣于方案二；误预测导致的错停绕路代价超过预知带来的分配优化。
 4. 单次固定种子的排名与万次统计可能不同（本仓库历史实验中默认种子曾显示方案二最优）——**结论应以多种子统计为准**。
 `;
-    fs.writeFileSync('experiment_report.md',md);
-    console.log("完成:",allRows.length,"行 → experiment_10k.csv + experiment_report.md, 耗时",((Date.now()-t0)/1000).toFixed(1),"s");
+    fs.writeFileSync(OUT+'_report.md',md);
+    console.log("完成:",allRows.length,"行 →",OUT+".csv +",OUT+"_report.md, 耗时",((Date.now()-t0)/1000).toFixed(1),"s");
     for(const sc of[1,2,3,4]){
       const p=perSc[sc];
       console.log(NAMES[sc],"| 等待",f(p.avgWait.mean)+"±"+f(p.avgWait.std),"| 全程",f(p.avgTotal.mean)+"±"+f(p.avgTotal.std),"| 胜率(等待)",f(winWait[sc]/TOTAL*100,1)+"%");
