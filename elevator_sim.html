@@ -90,6 +90,7 @@
 
     <div class="btns">
       <button id="btnStart">▶ 开始</button>
+      <button id="btnParallel">⏩ 并行对比</button>
       <button id="btnPause" class="sec">⏸ 暂停</button>
       <button id="btnReset" class="sec">↺ 重置</button>
       <button id="btnCompare" class="sec">⚖ 全方案对比</button>
@@ -99,7 +100,7 @@
 
   <div id="view">
     <canvas id="simCanvas" width="640" height="640"></canvas>
-    <div id="liveStats">点击「开始」运行实时模拟；点击「三方案对比」使用相同客流序列批量运行三种方案并生成统计图表。</div>
+    <div id="liveStats">点击「开始」运行单方案实时模拟；点击「⏩ 并行对比」四种方案使用同一客流序列同屏同步竞赛；点击「⚖ 全方案对比」批量运行并生成统计图表。</div>
   </div>
 </div>
 
@@ -546,84 +547,115 @@ const cv=$("simCanvas"),ctx=cv.getContext("2d");
 
 function floorY(f,cfg,top,bottom,rowH){return bottom-(f-1)*rowH;}
 
-function drawSim(sim){
-  const cfg=sim.cfg,W=cv.width,H=cv.height;
-  ctx.clearRect(0,0,W,H);
-  const top=54,bottom=H-24,labelW=64;
+function drawSim(sim,ox,oy,W,H,compact){
+  const cfg=sim.cfg;
+  ctx.save();ctx.translate(ox,oy);
+  const top=compact?44:54,bottom=H-(compact?14:24),labelW=compact?34:64;
   const rowH=(bottom-top)/cfg.floors;
-  const nE=sim.elevCount;
-  const shaftW=Math.min(54,(W-labelW-60)/nE-14);
-  const totalW=nE*(shaftW+14)-14;
+  const nE=sim.elevCount,gap=compact?8:14;
+  const shaftW=Math.min(compact?36:54,(W-labelW-(compact?14:60))/nE-gap);
+  const totalW=nE*(shaftW+gap)-gap;
   const x0=labelW+Math.max(0,(W-labelW-totalW)/2);
   // 表头
-  ctx.fillStyle="#dfe5ee";ctx.font="13px Microsoft YaHei";ctx.textAlign="left";
-  ctx.fillText(SCH_NAMES[sim.scheme],14,22);
-  ctx.fillStyle="#8b96a8";
-  ctx.fillText("时间 "+Math.floor(sim.t/60)+":"+String(Math.floor(sim.t%60)).padStart(2,"0")+
-    " ｜ 已完成 "+sim.done.length+" 人 ｜ 等待 "+sim.totalWaiting()+" 人",14,40);
+  ctx.fillStyle=SCH_COLORS[sim.scheme];ctx.font=(compact?"bold 11px":"13px")+" Microsoft YaHei";ctx.textAlign="left";
+  ctx.fillText(SCH_NAMES[sim.scheme],compact?8:14,compact?15:22);
+  ctx.fillStyle="#8b96a8";ctx.font=(compact?"10px":"12px")+" Consolas";
+  if(compact)
+    ctx.fillText("t="+Math.floor(sim.t)+"s 完成"+sim.done.length+" 等待"+sim.totalWaiting()+(sim.finished?" ✔":""),8,31);
+  else
+    ctx.fillText("时间 "+Math.floor(sim.t/60)+":"+String(Math.floor(sim.t%60)).padStart(2,"0")+
+      " ｜ 已完成 "+sim.done.length+" 人 ｜ 等待 "+sim.totalWaiting()+" 人",14,40);
   // 楼层线与编号
-  ctx.font="11px Consolas";ctx.textAlign="right";
+  ctx.font=(compact?"9px":"11px")+" Consolas";ctx.textAlign="right";
   for(let f=1;f<=cfg.floors;f++){
     const y=floorY(f,cfg,top,bottom,rowH);
-    ctx.strokeStyle="#2e3542";ctx.beginPath();ctx.moveTo(labelW-8,y);ctx.lineTo(W-14,y);ctx.stroke();
-    ctx.fillStyle=f===1?"#ffcf5c":"#8b96a8";
-    ctx.fillText(f+"F",labelW-16,y+4);
+    ctx.strokeStyle="#2e3542";ctx.beginPath();ctx.moveTo(labelW-6,y);ctx.lineTo(W-(compact?6:14),y);ctx.stroke();
+    if(!compact||f===1||f===cfg.floors||f%5===0){
+      ctx.fillStyle=f===1?"#ffcf5c":"#8b96a8";
+      ctx.fillText(f+"F",labelW-(compact?10:16),y+3);
+    }
   }
   // 等待乘客与召唤箭头
+  const maxDots=compact?5:10,rDot=compact?2:3,gDot=compact?7:9;
   for(let f=1;f<=cfg.floors;f++){
     const y=floorY(f,cfg,top,bottom,rowH);
     const wU=sim.waiting[f][UP].length,wD=sim.waiting[f][DOWN].length,tot=wU+wD;
     if(tot){
-      const maxDots=Math.min(tot,10);
-      for(let i=0;i<maxDots;i++){
+      for(let i=0;i<Math.min(tot,maxDots);i++){
         ctx.fillStyle=i<wU?"#36b37e":"#ff8b00";
-        ctx.beginPath();ctx.arc(labelW+8+i*9,y-4,3,0,7);ctx.fill();
+        ctx.beginPath();ctx.arc(labelW+6+i*gDot,y-3,rDot,0,7);ctx.fill();
       }
-      if(tot>10){ctx.fillStyle="#dfe5ee";ctx.textAlign="left";ctx.fillText("+"+(tot-10),labelW+8+90,y);}
+      if(tot>maxDots){ctx.fillStyle="#dfe5ee";ctx.textAlign="left";ctx.fillText("+"+(tot-maxDots),labelW+6+maxDots*gDot,y);}
     }
     for(const c of sim.calls.values()){
       if(c.floor!==f)continue;
       ctx.fillStyle=c.ghost?"#b36bd4":(c.dir===UP?"#36b37e":"#ff8b00");
-      const ax=x0-14,ay=y+(c.dir===UP?-2:2);
+      const ax=x0-(compact?8:14),ay=y+(c.dir===UP?-2:2),as=compact?3:4;
       ctx.beginPath();
-      if(c.dir===UP){ctx.moveTo(ax,ay-5);ctx.lineTo(ax-4,ay+2);ctx.lineTo(ax+4,ay+2);}
-      else{ctx.moveTo(ax,ay+5);ctx.lineTo(ax-4,ay-2);ctx.lineTo(ax+4,ay-2);}
+      if(c.dir===UP){ctx.moveTo(ax,ay-5);ctx.lineTo(ax-as,ay+2);ctx.lineTo(ax+as,ay+2);}
+      else{ctx.moveTo(ax,ay+5);ctx.lineTo(ax-as,ay-2);ctx.lineTo(ax+as,ay-2);}
       ctx.closePath();ctx.fill();
     }
   }
   // 井道与轿厢
   for(const e of sim.elevators){
-    const sx=x0+e.id*(shaftW+14);
+    const sx=x0+e.id*(shaftW+gap);
     ctx.strokeStyle="#3a4252";ctx.strokeRect(sx,top-rowH*0.4,shaftW,bottom-top+rowH*0.9);
     const cy=floorY(Math.min(cfg.floors,Math.max(1,e.pos)),cfg,top,bottom,rowH);
-    const carH=Math.min(rowH*0.86,30);
+    const carH=Math.min(rowH*0.86,compact?18:30);
     ctx.fillStyle=e.state==="doors"?"#ffd166":(e.state==="moving"?"#4c9aff":"#5b6577");
-    ctx.fillRect(sx+3,cy-carH,shaftW-6,carH);
-    ctx.fillStyle="#14171c";ctx.font="bold 11px Consolas";ctx.textAlign="center";
-    let label=e.onboard.length+"/"+sim.cfg.capacity;
+    ctx.fillRect(sx+2,cy-carH,shaftW-4,carH);
+    ctx.fillStyle="#14171c";ctx.font="bold "+(compact?"9px":"11px")+" Consolas";ctx.textAlign="center";
+    let label=e.onboard.length+"/"+cfg.capacity;
     if(e.dir===UP)label="▲"+label;else if(e.dir===DOWN)label="▼"+label;
-    ctx.fillText(label,sx+shaftW/2,cy-carH/2+4);
-    ctx.fillStyle="#8b96a8";ctx.font="10px Microsoft YaHei";
-    ctx.fillText(sim.scheme===3?(e.id===0?"单号梯":"双号梯"):("电梯"+(e.id+1)),sx+shaftW/2,bottom+14);
-    if(e.onboard.length>=sim.cfg.capacity){
-      ctx.fillStyle="#ff5c5c";ctx.font="bold 10px Microsoft YaHei";
-      ctx.fillText("满员",sx+shaftW/2,cy-carH-4);
+    ctx.fillText(label,sx+shaftW/2,cy-carH/2+3);
+    if(!compact){
+      ctx.fillStyle="#8b96a8";ctx.font="10px Microsoft YaHei";
+      ctx.fillText(sim.scheme===3?(e.id===0?"单号梯":"双号梯"):("电梯"+(e.id+1)),sx+shaftW/2,bottom+14);
+    }
+    if(e.onboard.length>=cfg.capacity){
+      ctx.fillStyle="#ff5c5c";ctx.font="bold "+(compact?"8px":"10px")+" Microsoft YaHei";
+      ctx.fillText("满员",sx+shaftW/2,cy-carH-3);
     }
   }
+  ctx.restore();
 }
-function updateLiveStats(sim){
-  const s=computeStats(sim);
+function drawAll(){
+  const sims=live.sims;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(sims.length===1){drawSim(sims[0],0,0,cv.width,cv.height,false);return;}
+  const w=cv.width/sims.length;
+  sims.forEach((s,i)=>{
+    drawSim(s,i*w,0,w,cv.height,true);
+    if(i>0){ctx.strokeStyle="#2e3542";ctx.beginPath();ctx.moveTo(i*w+0.5,0);ctx.lineTo(i*w+0.5,cv.height);ctx.stroke();}
+  });
+}
+function updateLiveStats(){
+  const sims=live.sims;
+  if(sims.length===1){
+    const sim=sims[0],s=computeStats(sim);
+    $("liveStats").textContent=
+      "状态：" +(sim.finished?"✅ 全部乘客送达，模拟结束（用时 "+fmt(sim.finishT,0)+" s）":"运行中…")+"\n"+
+      "已服务 "+s.n+" 人 ｜ 平均等待 "+fmt(s.avgWait)+" s ｜ P95 等待 "+fmt(s.p95Wait)+" s ｜ 平均全程 "+fmt(s.avgTotal)+" s\n"+
+      "电梯累计行程 "+fmt(s.dist,0)+" 层 ｜ 停靠 "+s.stops+" 次"+(sim.sensor?" ｜ 幽灵召唤 "+s.ghosts+" 次":"")+(sim.scheme===4?" ｜ 目的层误预测 "+s.mispredict+" 人":"");
+    return;
+  }
+  const allDone=sims.every(s=>s.finished);
+  const lines=sims.map(sim=>{
+    const s=computeStats(sim);
+    return (sim.finished?"✔ ":"… ")+SCH_NAMES[sim.scheme]+"：已服务 "+s.n+" ｜ 平均等待 "+fmt(s.avgWait)+
+      " s ｜ P95 "+fmt(s.p95Wait)+" s ｜ 当前等候 "+sim.totalWaiting()+" 人 ｜ 停靠 "+s.stops+" 次";
+  });
   $("liveStats").textContent=
-    "状态：" +(sim.finished?"✅ 全部乘客送达，模拟结束（用时 "+fmt(sim.finishT,0)+" s）":"运行中…")+"\n"+
-    "已服务 "+s.n+" 人 ｜ 平均等待 "+fmt(s.avgWait)+" s ｜ P95 等待 "+fmt(s.p95Wait)+" s ｜ 平均全程 "+fmt(s.avgTotal)+" s\n"+
-    "电梯累计行程 "+fmt(s.dist,0)+" 层 ｜ 停靠 "+s.stops+" 次"+(sim.sensor?" ｜ 幽灵召唤 "+s.ghosts+" 次":"")+(sim.scheme===4?" ｜ 目的层误预测 "+s.mispredict+" 人":"");
+    (allDone?"✅ 并行对比全部完成":"并行对比运行中… t="+Math.floor(Math.max(...sims.map(s=>s.t)))+" s（同一客流序列，四方案同步推进）")
+    +"\n"+lines.join("\n");
 }
 function frame(){
   if(live&&live.running){
     const steps=+$("playSpeed").value;
-    for(let i=0;i<steps;i++)live.sim.step();
-    drawSim(live.sim);updateLiveStats(live.sim);
-    if(live.sim.finished)live.running=false;
+    for(let i=0;i<steps;i++)for(const s of live.sims)s.step();
+    drawAll();updateLiveStats();
+    if(live.sims.every(s=>s.finished))live.running=false;
   }
   requestAnimationFrame(frame);
 }
@@ -632,12 +664,20 @@ function startLive(){
   const scheme=+document.querySelector("input[name=scheme]:checked").value;
   const sched=genSchedule(cfg,mulberry32(cfg.seed));
   const sim=new Sim(cfg,scheme,mulberry32(cfg.seed*10+scheme),cloneSchedule(sched,scheme));
-  live={sim,running:true};
+  cv.width=640;
+  live={sims:[sim],running:true};
 }
-$("btnStart").onclick=()=>{if(live&&!live.sim.finished){live.running=true;}else startLive();};
+function startParallel(){
+  const cfg=readCfg();
+  const sched=genSchedule(cfg,mulberry32(cfg.seed));
+  live={sims:[1,2,3,4].map(sc=>new Sim(cfg,sc,mulberry32(cfg.seed*10+sc),cloneSchedule(sched,sc))),running:true};
+  cv.width=1180;
+}
+$("btnStart").onclick=()=>{if(live&&!live.sims.every(s=>s.finished)){live.running=true;}else startLive();};
+$("btnParallel").onclick=()=>startParallel();
 $("btnPause").onclick=()=>{if(live)live.running=false;};
-$("btnReset").onclick=()=>{live=null;ctx.clearRect(0,0,cv.width,cv.height);
-  $("liveStats").textContent="已重置。点击「开始」重新运行。";};
+$("btnReset").onclick=()=>{live=null;cv.width=640;ctx.clearRect(0,0,cv.width,cv.height);
+  $("liveStats").textContent="已重置。点击「开始」运行单方案，或「并行对比」四方案同屏竞赛。";};
 
 /* ================= 图表绘制 ================= */
 function setupCtx(id){const c=$(id),x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);return[c,x];}
