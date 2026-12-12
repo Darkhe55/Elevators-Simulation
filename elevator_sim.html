@@ -47,7 +47,7 @@
 <body>
 <header>
   <h1>垂直电梯运行模拟实验</h1>
-  <p>方案一：乘客按按钮召梯，仅同方向电梯停靠（现状常见方案） ｜ 方案二：电梯间入口感应自动召梯（乘客可随时手动按按钮兜底，触发召唤不超过手动模式），电梯满员时不停靠，含识别错误率 ｜ 方案三：单/双层分梯运行，1 楼两梯公用，其余同方案一 ｜ 方案四：方案二分支——乘客手机上报常用路线，电梯预知目的层（准确率可调）预先规划路线 ｜ 含乘客从电梯间入口到电梯口的步行模拟</p>
+  <p>方案一：乘客按按钮召梯，仅同方向电梯停靠（现状常见方案） ｜ 方案二：电梯间入口感应自动召梯（乘客可随时手动按按钮兜底，触发召唤不超过手动模式），含识别错误率 ｜ 方案三：单/双层分梯运行，1 楼两梯公用，其余同方案一 ｜ 方案四：方案二分支——乘客手机上报常用路线，电梯预知目的层（准确率可调）预先规划路线 ｜ 所有方案：满员电梯旁通厅召，无人上下且轿厢有乘客时停靠封顶 ｜ 含入口到电梯口步行模拟</p>
 </header>
 
 <div class="wrap">
@@ -59,6 +59,7 @@
     <div class="row"><label>运行速度（层/秒）</label><input id="speed" type="number" value="1.5" step="0.1" min="0.2"></div>
     <div class="row"><label>开关门基础时间（秒）</label><input id="doorTime" type="number" value="5" step="0.5" min="1"></div>
     <div class="row"><label>每人乘降附加（秒）</label><input id="perPerson" type="number" value="0.8" step="0.1" min="0"></div>
+    <div class="row"><label>空停封顶（秒，无人上下且有乘客）</label><input id="emptyStopCap" type="number" value="3" step="0.5" min="0"></div>
 
     <h2>客流参数</h2>
     <div class="row"><label>到达率（人/分钟）</label><input id="rate" type="number" value="15" min="1" max="300"></div>
@@ -136,6 +137,7 @@ function readCfg(){
     speed:Math.max(0.2,+$("speed").value||1.5),
     doorTime:Math.max(1,+$("doorTime").value||5),
     perPerson:Math.max(0,+$("perPerson").value||0.8),
+    emptyStopCap:Math.max(0,+$("emptyStopCap").value||3),
     ratePerMin:Math.max(0.5,+$("rate").value||15),
     mode:$("mode").value,
     duration:Math.max(60,+$("duration").value||600),
@@ -260,8 +262,9 @@ class Sim{
   /* ---- 调度：单召唤代价评估（微电脑估价函数） ---- */
   costElev(e,call){
     const cfg=this.cfg;
+    // 满员电梯无法再接客：厅召分配直接排除（标准满载旁通，避免满员反复空停卡死）
+    if(e.onboard.length>=cfg.capacity)return Infinity;
     let c=Math.abs(e.pos-call.floor)/cfg.speed+e.stops.size*cfg.doorTime*0.6;
-    if(e.onboard.length>=cfg.capacity)c*=4;
     if(e.dir!==0){
       const away=(e.dir>0&&call.floor<e.pos)||(e.dir<0&&call.floor>e.pos);
       if(away)c+=cfg.floors/cfg.speed;
@@ -283,13 +286,16 @@ class Sim{
     if(this.scheme===3&&call.needElev>=0)cands=[this.elevators[call.needElev]];
     let best=null,bc=Infinity;
     for(const e of cands){const c=this.costElev(e,call);if(c<bc){bc=c;best=e;}}
-    this.assignTo(call,best);
+    if(best)this.assignTo(call,best); // 全部不可行（如均满员失败）则留待下轮
   }
   /* ---- 最优效率求解：对所有活跃召唤做全局分配（小规模枚举 + 迟滞防抖），
          模拟电梯微电脑的周期性重规划；方案三楼层固定分梯，无需优化 ---- */
   optimize(){
-    if(this.scheme===3)return;
-    const calls=[...this.calls.values()],n=calls.length,E=this.elevators,k=E.length;
+    const calls=[...this.calls.values()];
+    // 方案三楼层固定分梯：不做全局优化，仅重试未挂接召唤
+    // （满员失败的召唤在该电梯腾出空位后重新挂回）
+    if(this.scheme===3){for(const c of calls)if(c.assigned<0)this.assign(c);return;}
+    const n=calls.length,E=this.elevators,k=E.length;
     if(!n)return;
     let bestIdx=null;
     const combos=Math.pow(k,Math.min(n,12));
@@ -307,6 +313,7 @@ class Sim{
       let target=null,bc=Infinity;
       if(bestIdx)target=E[bestIdx[i]];
       else{for(const e of E){const v=this.costElev(e,c);if(v<bc){bc=v;target=e;}}}
+      if(!target||!isFinite(this.costElev(target,c)))continue;
       if(c.assigned===target.id)continue;
       if(c.assigned>=0){ // 迟滞：新电梯明显更优才换，避免反复改派抖动
         const cur=this.elevators[c.assigned];
@@ -366,9 +373,8 @@ class Sim{
       e.target=best;e.dir=Math.sign(best-e.pos)||0;e.state=e.dir?"moving":"idle";
     }else{e.state="idle";e.dir=0;e.target=null;}
   }
-  /* ---- 方案二：满员时跳过纯厅召停层 ---- */
+  /* ---- 满载旁通（所有方案）：满员电梯跳过纯厅召停层，召唤释放给其他电梯 ---- */
   skipHallStopsIfFull(e){
-    if(!this.sensor)return;
     if(e.onboard.length<this.cfg.capacity)return;
     for(const[f,s]of[...e.stops]){
       if(!s.car&&s.halls.length){for(const c of[...s.halls])this.unassign(c);}
@@ -418,7 +424,7 @@ class Sim{
       if(!mine&&!force)continue;
       const remain=q.some(p=>this.scheme===3?p.needElev===c.needElev:true);
       if(!remain)this.removeCall(c);
-      else if(mine)this.unassign(c); // 满员未上完，重新挂起等待再分配
+      else if(mine)this.unassign(c); // 未上完（如容量不足），重新挂起等待再分配
     }
   }
   arrive(e){
@@ -453,8 +459,10 @@ class Sim{
       this.clearServedCalls(e,floor,-sdir,true);
     }
     e.dir=sdir;
-    e.doorT=this.cfg.doorTime+this.cfg.perPerson*(alight+boarded);
-    e.doorTotal=e.doorT;
+    let doorT=this.cfg.doorTime+this.cfg.perPerson*(alight+boarded);
+    // 无人上下且轿厢内有乘客（其目的地不在本层）：无效停层，停靠时长封顶
+    if(alight===0&&boarded===0&&e.onboard.length>0)doorT=Math.min(doorT,this.cfg.emptyStopCap);
+    e.doorT=doorT;e.doorTotal=doorT;
     e.stopCount++;
     stop=e.stops.get(floor);
     if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
