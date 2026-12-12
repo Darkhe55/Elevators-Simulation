@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>垂直电梯运行模拟实验</title>
+<style>
+  :root{
+    --bg:#14171c; --panel:#1d222b; --panel2:#232936; --line:#2e3542;
+    --txt:#dfe5ee; --dim:#8b96a8; --acc:#4c9aff; --acc2:#36b37e; --acc3:#ff8b00;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+  header{padding:14px 20px;border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:18px}
+  header p{margin:4px 0 0;color:var(--dim);font-size:12px}
+  .wrap{display:flex;gap:14px;padding:14px 20px;align-items:flex-start;flex-wrap:wrap}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  #controls{width:300px;flex:none}
+  #controls h2{font-size:13px;color:var(--dim);margin:14px 0 6px;text-transform:uppercase;letter-spacing:1px}
+  #controls h2:first-child{margin-top:0}
+  .row{display:flex;justify-content:space-between;align-items:center;margin:5px 0;gap:8px}
+  .row label{color:var(--txt);font-size:13px;white-space:nowrap}
+  .row input,.row select{width:130px;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:4px 6px;font-size:13px}
+  .schemes label{display:block;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin:5px 0;cursor:pointer;font-size:13px}
+  .schemes input{margin-right:6px}
+  .schemes small{color:var(--dim);display:block;margin-top:2px}
+  .btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  button{background:var(--acc);border:none;color:#fff;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px}
+  button.sec{background:var(--panel2);border:1px solid var(--line);color:var(--txt)}
+  button:hover{filter:brightness(1.12)}
+  #view{flex:1;min-width:420px}
+  #simCanvas{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:block}
+  #liveStats{margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13px;color:var(--txt);white-space:pre-wrap;font-family:Consolas,monospace}
+  #results{padding:0 20px 30px;display:none}
+  #results h2{font-size:16px;margin:18px 0 10px}
+  table{border-collapse:collapse;width:100%;font-size:13px;background:var(--panel);border-radius:10px;overflow:hidden}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:center}
+  th{background:var(--panel2);color:var(--dim);font-weight:normal}
+  td:first-child,th:first-child{text-align:left}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:14px;margin-top:14px}
+  .chartCard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .chartCard canvas{width:100%;display:block}
+  .tag{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+  <h1>垂直电梯运行模拟实验</h1>
+  <p>方案一：乘客按按钮召梯，仅同方向电梯停靠（现状常见方案） ｜ 方案二：电梯间感应自动召梯，电梯满员时不停靠，含识别错误率 ｜ 方案三：单/双层分梯运行，1 楼两梯公用，其余同方案一 ｜ 方案四：方案二分支——乘客手机上报常用路线，电梯预知目的层（准确率可调）预先规划路线</p>
+</header>
+
+<div class="wrap">
+  <div class="panel" id="controls">
+    <h2>建筑与电梯参数</h2>
+    <div class="row"><label>楼层数量</label><input id="floors" type="number" value="15" min="2" max="60"></div>
+    <div class="row"><label>电梯数量（方案三固定双梯）</label><input id="elevCount" type="number" value="2" min="1" max="6"></div>
+    <div class="row"><label>电梯运载量（人）</label><input id="capacity" type="number" value="10" min="1" max="30"></div>
+    <div class="row"><label>运行速度（层/秒）</label><input id="speed" type="number" value="1.5" step="0.1" min="0.2"></div>
+    <div class="row"><label>开关门基础时间（秒）</label><input id="doorTime" type="number" value="5" step="0.5" min="1"></div>
+    <div class="row"><label>每人乘降附加（秒）</label><input id="perPerson" type="number" value="0.8" step="0.1" min="0"></div>
+
+    <h2>客流参数</h2>
+    <div class="row"><label>到达率（人/分钟）</label><input id="rate" type="number" value="15" min="1" max="300"></div>
+    <div class="row"><label>人员分布模式</label>
+      <select id="mode">
+        <option value="uppeak">早高峰（上行为主）</option>
+        <option value="downpeak">晚高峰（下行为主）</option>
+        <option value="random">层间随机</option>
+        <option value="mix" selected>混合客流</option>
+      </select>
+    </div>
+    <div class="row"><label>模拟时长（秒）</label><input id="duration" type="number" value="600" min="60" step="60"></div>
+    <div class="row"><label>随机种子</label><input id="seed" type="number" value="20261212"></div>
+
+    <h2>方案专属参数</h2>
+    <div class="row"><label>① 按钮响应延迟（秒）</label><input id="pressDelay" type="number" value="1.5" step="0.1" min="0"></div>
+    <div class="row"><label>② 误识别（幽灵召唤/分钟）</label><input id="fpRate" type="number" value="1" step="0.1" min="0"></div>
+    <div class="row"><label>② 漏识别概率（%）</label><input id="fnRate" type="number" value="3" step="0.5" min="0" max="100"></div>
+    <div class="row"><label>② 漏识别补检延迟（秒）</label><input id="detectDelay" type="number" value="4" step="0.5" min="0"></div>
+    <div class="row"><label>④ 目的层预测准确率（%）</label><input id="accRate" type="number" value="90" step="1" min="0" max="100"></div>
+
+    <h2>运行方案（实时模式）</h2>
+    <div class="schemes">
+      <label><input type="radio" name="scheme" value="1" checked>方案一：按钮召唤<small>到站按按钮，仅同方向电梯停靠</small></label>
+      <label><input type="radio" name="scheme" value="2">方案二：感应召唤<small>感应自动召梯 + 满员不停 + 识别错误</small></label>
+      <label><input type="radio" name="scheme" value="3">方案三：单双楼层分梯<small>1 楼公用，其余楼层按奇偶分梯</small></label>
+      <label><input type="radio" name="scheme" value="4">方案四：目的层预约（感应分支）<small>手机上报常用路线，电梯预知目的层并预排路线，含预测不准</small></label>
+    </div>
+
+    <div class="btns">
+      <button id="btnStart">▶ 开始</button>
+      <button id="btnPause" class="sec">⏸ 暂停</button>
+      <button id="btnReset" class="sec">↺ 重置</button>
+      <button id="btnCompare" class="sec">⚖ 全方案对比</button>
+    </div>
+    <div class="row" style="margin-top:10px"><label>播放速度</label><input id="playSpeed" type="range" min="1" max="100" value="10" style="width:150px"></div>
+  </div>
+
+  <div id="view">
+    <canvas id="simCanvas" width="640" height="640"></canvas>
+    <div id="liveStats">点击「开始」运行实时模拟；点击「三方案对比」使用相同客流序列批量运行三种方案并生成统计图表。</div>
+  </div>
+</div>
+
+<div id="results">
+  <h2>对比统计结果</h2>
+  <div id="tableWrap"></div>
+  <div class="grid">
+    <div class="chartCard"><canvas id="chartBar" width="440" height="280"></canvas></div>
+    <div class="chartCard"><canvas id="chartHist" width="440" height="280"></canvas></div>
+    <div class="chartCard"><canvas id="chartQueue" width="440" height="280"></canvas></div>
+    <div class="chartCard"><canvas id="chartWaitT" width="440" height="280"></canvas></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ================= 工具 ================= */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const $=id=>document.getElementById(id);
+const fmt=(x,d=1)=>(x===undefined||isNaN(x))?"-":(+x).toFixed(d);
+function percentile(arr,p){if(!arr.length)return 0;const a=[...arr].sort((x,y)=>x-y);return a[Math.min(a.length-1,Math.max(0,Math.ceil(p/100*a.length)-1))];}
+const SCH_NAMES={1:"方案一 按钮召唤",2:"方案二 感应召唤",3:"方案三 单双层分梯",4:"方案四 目的层预约"};
+const SCH_COLORS={1:"#4C9AFF",2:"#36B37E",3:"#FF8B00",4:"#ff5c8a"};
+const UP=1,DOWN=-1;
+
+function readCfg(){
+  return {
+    floors:Math.max(2,+$("floors").value||15),
+    elevCount:Math.max(1,+$("elevCount").value||2),
+    capacity:Math.max(1,+$("capacity").value||10),
+    speed:Math.max(0.2,+$("speed").value||1.5),
+    doorTime:Math.max(1,+$("doorTime").value||5),
+    perPerson:Math.max(0,+$("perPerson").value||0.8),
+    ratePerMin:Math.max(0.5,+$("rate").value||15),
+    mode:$("mode").value,
+    duration:Math.max(60,+$("duration").value||600),
+    seed:+$("seed").value||1,
+    pressDelay:Math.max(0,+$("pressDelay").value||0),
+    fpPerMin:Math.max(0,+$("fpRate").value||0),
+    fnRate:Math.max(0,+$("fnRate").value||0)/100,
+    detectDelay:Math.max(0,+$("detectDelay").value||0),
+    accuracy:Math.min(100,Math.max(0,+$("accRate").value===0?0:(+$("accRate").value||90)))/100,
+    dt:0.1
+  };
+}
+
+/* ================= 客流生成 ================= */
+function pickOD(cfg,rng){
+  const N=cfg.floors;
+  const rf=()=>1+Math.floor(rng()*N);
+  const rndNot=ex=>{let f;do{f=rf();}while(f===ex);return f;};
+  let m=cfg.mode;
+  if(m==="mix"){const r=rng();m=r<0.4?"uppeak":(r<0.8?"downpeak":"random");}
+  if(m==="uppeak"){
+    const o=rng()<0.85?1:rf();
+    const d=o===1?2+Math.floor(rng()*(N-1)):rndNot(o);
+    return[o,d];
+  }
+  if(m==="downpeak"){
+    const d=rng()<0.85?1:rf();
+    const o=d===1?2+Math.floor(rng()*(N-1)):rndNot(d);
+    return[o,d];
+  }
+  const o=rf();return[o,rndNot(o)];
+}
+function genSchedule(cfg,rng){
+  const list=[];const lam=cfg.ratePerMin/60;let id=0;
+  let t=-Math.log(1-rng())/lam;
+  while(t<cfg.duration){
+    const[o,d]=pickOD(cfg,rng);
+    list.push({id:id++,arrival:t,origin:o,dest:d});
+    t+=-Math.log(1-rng())/lam;
+  }
+  return list;
+}
+/* 方案三行程分段：跨奇偶组需在 1 楼换乘 */
+function makeLegs(origin,dest,scheme){
+  if(scheme!==3)return[{from:origin,to:dest}];
+  const g=f=>f===1?0:(f%2===1?1:2);
+  if(origin===1||dest===1||g(origin)===g(dest))return[{from:origin,to:dest}];
+  return[{from:origin,to:1},{from:1,to:dest}];
+}
+function cloneSchedule(sched,scheme){
+  return sched.map(p=>({id:p.id,arrival:p.arrival,legs:makeLegs(p.origin,p.dest,scheme),
+    legIdx:0,origin:0,dest:0,dir:0,needElev:-1,joinT:0,lastBoard:0,waitAccum:0,rideAccum:0,totalT:0}));
+}
+</script>
+
+<script>
+"use strict";
+/* ================= 仿真引擎 ================= */
+class Sim{
+  constructor(cfg,scheme,rng,schedule){
+    this.cfg=cfg;this.scheme=scheme;this.rng=rng;
+    this.sensor=scheme===2||scheme===4; // 感应式（自动召梯+满员不停+识别错误）
+    this.elevCount=scheme===3?2:cfg.elevCount;
+    this.t=0;this.idx=0;this.schedule=schedule;
+    this.waiting={};
+    for(let f=1;f<=cfg.floors;f++)this.waiting[f]={[UP]:[],[DOWN]:[]};
+    this.calls=new Map();this.pendingCalls=[];
+    this.elevators=[];
+    for(let i=0;i<this.elevCount;i++)
+      this.elevators.push({id:i,pos:1,dir:0,target:null,state:"idle",doorT:0,doorTotal:1,stops:new Map(),onboard:[],dist:0,stopCount:0});
+    this.done=[];this.ghostCount=0;this.mispredict=0;
+    this.nextGhost=(this.sensor&&cfg.fpPerMin>0)?this.expDelay(cfg.fpPerMin):Infinity;
+    this.nextReassign=1;this.nextSample=0;this.queueHist=[];
+    this.finished=false;this.finishT=null;
+  }
+  expDelay(perMin){return this.t+(-Math.log(1-this.rng()))/(perMin/60);}
+  callKey(f,d,g){return f+":"+d+":"+g;}
+  legElev(leg){ // 方案三：奇数层→0号梯，偶数层→1号梯（1楼两梯均可）
+    const f=leg.from===1?leg.to:leg.from;
+    return f%2===1?0:1;
+  }
+  /* ---- 乘客到达 / 召唤登记 ---- */
+  randomOtherFloor(ex){let f;do{f=1+Math.floor(this.rng()*this.cfg.floors);}while(f===ex);return f;}
+  joinQueue(p){
+    const leg=p.legs[p.legIdx];
+    p.origin=leg.from;p.dest=leg.to;p.dir=Math.sign(leg.to-leg.from);
+    p.joinT=this.t;
+    p.needElev=this.scheme===3?this.legElev(leg):-1;
+    // 方案四：乘客手机上报常用路线，电梯按准确率预知目的层
+    if(this.scheme===4){
+      p.predDest=this.rng()<this.cfg.accuracy?leg.to:this.randomOtherFloor(leg.to);
+      if(p.predDest!==leg.to)this.mispredict++;
+    }
+    this.waiting[p.origin][p.dir].push(p);
+    let delay;
+    if(this.scheme===1||this.scheme===3)delay=this.cfg.pressDelay;                 // 按按钮
+    else delay=this.rng()<this.cfg.fnRate?this.cfg.detectDelay:0;                  // 感应（可能漏检）
+    this.pendingCalls.push({time:this.t+delay,p});
+  }
+  registerCall(floor,dir,ghost=false,needElev=-1,predDest=0){
+    if(floor===1)dir=UP;
+    if(floor===this.cfg.floors)dir=DOWN;
+    const key=this.callKey(floor,dir,needElev);
+    let c=this.calls.get(key);
+    if(c){if(!ghost)c.count++;return c;}
+    c={key,floor,dir,ghost,needElev,predDest,count:ghost?0:1,assigned:-1};
+    this.calls.set(key,c);
+    this.assign(c);
+    return c;
+  }
+  /* ---- 调度：单召唤代价评估（微电脑估价函数） ---- */
+  costElev(e,call){
+    const cfg=this.cfg;
+    let c=Math.abs(e.pos-call.floor)/cfg.speed+e.stops.size*cfg.doorTime*0.6;
+    if(e.onboard.length>=cfg.capacity)c*=4;
+    if(e.dir!==0){
+      const away=(e.dir>0&&call.floor<e.pos)||(e.dir<0&&call.floor>e.pos);
+      if(away)c+=cfg.floors/cfg.speed;
+      if(call.dir!==e.dir)c+=0.5*cfg.floors/cfg.speed;
+    }
+    // 方案四：预知目的层，把接客后的送达段也计入代价
+    if(this.scheme===4&&call.predDest)
+      c+=Math.abs(call.floor-call.predDest)/cfg.speed;
+    return c;
+  }
+  assignTo(call,e){
+    call.assigned=e.id;
+    let s=e.stops.get(call.floor);
+    if(!s){s={car:false,halls:[]};e.stops.set(call.floor,s);}
+    if(!s.halls.includes(call))s.halls.push(call);
+  }
+  assign(call){
+    let cands=this.elevators;
+    if(this.scheme===3&&call.needElev>=0)cands=[this.elevators[call.needElev]];
+    let best=null,bc=Infinity;
+    for(const e of cands){const c=this.costElev(e,call);if(c<bc){bc=c;best=e;}}
+    this.assignTo(call,best);
+  }
+  /* ---- 最优效率求解：对所有活跃召唤做全局分配（小规模枚举 + 迟滞防抖），
+         模拟电梯微电脑的周期性重规划；方案三楼层固定分梯，无需优化 ---- */
+  optimize(){
+    if(this.scheme===3)return;
+    const calls=[...this.calls.values()],n=calls.length,E=this.elevators,k=E.length;
+    if(!n)return;
+    let bestIdx=null;
+    const combos=Math.pow(k,Math.min(n,12));
+    if(combos<=4096){ // 枚举所有分配组合，取总代价最小
+      let best=Infinity;const idx=new Array(n).fill(0);
+      for(let combo=0;combo<combos;combo++){
+        let x=combo,s=0;
+        for(let i=0;i<n;i++){const j=x%k;x=(x-j)/k;s+=this.costElev(E[j],calls[i]);}
+        if(s<best){best=s;let x2=combo;for(let i=0;i<n;i++){const j=x2%k;x2=(x2-j)/k;idx[i]=j;}}
+      }
+      bestIdx=idx;
+    }
+    for(let i=0;i<n;i++){
+      const c=calls[i];
+      let target=null,bc=Infinity;
+      if(bestIdx)target=E[bestIdx[i]];
+      else{for(const e of E){const v=this.costElev(e,c);if(v<bc){bc=v;target=e;}}}
+      if(c.assigned===target.id)continue;
+      if(c.assigned>=0){ // 迟滞：新电梯明显更优才换，避免反复改派抖动
+        const cur=this.elevators[c.assigned];
+        if(this.costElev(target,c)>=this.costElev(cur,c)*0.8)continue;
+      }
+      this.unassign(c);
+      this.assignTo(c,target);
+    }
+  }
+  unassign(c){
+    if(c.assigned>=0){
+      const e=this.elevators[c.assigned];
+      const s=e.stops.get(c.floor);
+      if(s){s.halls=s.halls.filter(h=>h!==c);if(!s.car&&!s.halls.length)e.stops.delete(c.floor);}
+    }
+    c.assigned=-1;
+  }
+  removeCall(c){this.unassign(c);this.calls.delete(c.key);}
+  /* ---- 目标选择（集选控制：先同方向，后反向） ---- */
+  eligibleFloors(e){
+    const res=[];
+    for(const[f,s]of e.stops){
+      if(s.car){res.push(f);continue;}
+      if(e.dir===0){if(s.halls.length)res.push(f);}
+      else if(s.halls.some(h=>h.dir===e.dir))res.push(f);
+    }
+    return res;
+  }
+  chooseTarget(e){
+    for(let att=0;att<4;att++){
+      const elig=this.eligibleFloors(e);
+      if(!elig.length){
+        if(!e.stops.size){e.state="idle";e.dir=0;e.target=null;return;}
+        e.dir=e.dir===0?0:-e.dir;
+        if(e.dir===0){ // 只剩反向厅召：直接朝最近停层
+          let best=elig[0];
+          e.dir=0;continue;
+        }
+        continue;
+      }
+      if(e.dir===0){
+        let best=elig[0],bd=Infinity;
+        for(const f of elig){const d=Math.abs(f-e.pos);if(d<bd){bd=d;best=f;}}
+        e.target=best;
+        if(Math.abs(best-e.pos)<=1e-6){this.arrive(e);return;}
+        e.dir=Math.sign(best-e.pos);e.state="moving";return;
+      }
+      const here=elig.filter(f=>Math.abs(f-e.pos)<=1e-6);
+      if(here.length){e.target=Math.round(e.pos);this.arrive(e);return;}
+      const ahead=elig.filter(f=>e.dir>0?f>e.pos+1e-6:f<e.pos-1e-6);
+      if(ahead.length){e.target=e.dir>0?Math.min(...ahead):Math.max(...ahead);e.state="moving";return;}
+      e.dir=-e.dir;
+    }
+    if(e.stops.size){ // 兜底：去最近停层
+      let best=null,bd=Infinity;
+      for(const f of e.stops.keys()){const d=Math.abs(f-e.pos);if(d<bd){bd=d;best=f;}}
+      e.target=best;e.dir=Math.sign(best-e.pos)||0;e.state=e.dir?"moving":"idle";
+    }else{e.state="idle";e.dir=0;e.target=null;}
+  }
+  /* ---- 方案二：满员时跳过纯厅召停层 ---- */
+  skipHallStopsIfFull(e){
+    if(!this.sensor)return;
+    if(e.onboard.length<this.cfg.capacity)return;
+    for(const[f,s]of[...e.stops]){
+      if(!s.car&&s.halls.length){for(const c of[...s.halls])this.unassign(c);}
+    }
+  }
+  /* ---- 到站停靠 ---- */
+  pickDirAtStop(e,floor){
+    let sdir=e.dir;
+    if(floor===1)return UP;
+    if(floor===this.cfg.floors)return DOWN;
+    if(sdir===0){
+      const rest=[...e.stops.keys()].filter(f=>f!==floor);
+      if(rest.length)sdir=Math.sign(rest[0]-floor)||UP;
+      else sdir=this.waiting[floor][UP].length>=this.waiting[floor][DOWN].length?UP:DOWN;
+    }
+    return sdir;
+  }
+  boardFrom(e,floor,dir,force=false){
+    const q=this.waiting[floor][dir];let n=0;
+    for(let i=0;i<q.length&&e.onboard.length<this.cfg.capacity;){
+      const p=q[i];
+      let ok=(p.needElev<0||p.needElev===e.id);
+      if(ok&&!force){
+        const c=this.calls.get(this.callKey(floor,dir,p.needElev));
+        ok=!!c&&c.assigned===e.id;
+      }
+      if(ok){
+        q.splice(i,1);
+        p.waitAccum+=this.t-p.joinT;p.lastBoard=this.t;
+        e.onboard.push(p);
+        // 方案四：按预测目的层预排停层（预测错误时先停错层再纠正）
+        const stopF=(this.scheme===4&&p.predDest)?p.predDest:p.dest;
+        let s=e.stops.get(stopF);
+        if(!s){s={car:false,halls:[]};e.stops.set(stopF,s);}
+        s.car=true;n++;
+      }else i++;
+    }
+    return n;
+  }
+  clearServedCalls(e,floor,dir,force=false){
+    const q=this.waiting[floor][dir];
+    for(const c of[...this.calls.values()]){
+      if(c.floor!==floor||c.dir!==dir)continue;
+      const mine=c.assigned===e.id;
+      if(c.ghost){if(mine||force)this.removeCall(c);continue;}
+      if(!mine&&!force)continue;
+      const remain=q.some(p=>this.scheme===3?p.needElev===c.needElev:true);
+      if(!remain)this.removeCall(c);
+      else if(mine)this.unassign(c); // 满员未上完，重新挂起等待再分配
+    }
+  }
+  arrive(e){
+    e.state="doors";
+    const floor=Math.round(e.pos);e.pos=floor;
+    let stop=e.stops.get(floor);
+    let alight=0;
+    const stay=[];
+    for(const p of e.onboard){
+      if(p.dest===floor){alight++;this.alightPassenger(p,floor);}
+      else stay.push(p);
+    }
+    e.onboard=stay;
+    // 方案四：预测错误到达错误楼层，乘客不下梯，改挂真实目的层
+    if(this.scheme===4){
+      for(const p of e.onboard){
+        if(p.predDest&&p.predDest===floor&&p.dest!==floor){
+          p.predDest=0;
+          let s=e.stops.get(p.dest);
+          if(!s){s={car:false,halls:[]};e.stops.set(p.dest,s);}
+          s.car=true;
+        }
+      }
+    }
+    if(stop)stop.car=e.onboard.some(p=>(this.scheme===4?(p.predDest||p.dest):p.dest)===floor);
+    const sdir=this.pickDirAtStop(e,floor);
+    let boarded=this.boardFrom(e,floor,sdir);
+    this.clearServedCalls(e,floor,sdir);
+    const beyond=[...e.stops.keys()].some(f=>sdir>0?f>floor:f<floor);
+    if(!beyond){ // 到达运行方向尽头：开门捎带反向乘客（电梯换向）
+      boarded+=this.boardFrom(e,floor,-sdir,true);
+      this.clearServedCalls(e,floor,-sdir,true);
+    }
+    e.dir=sdir;
+    e.doorT=this.cfg.doorTime+this.cfg.perPerson*(alight+boarded);
+    e.doorTotal=e.doorT;
+    e.stopCount++;
+    stop=e.stops.get(floor);
+    if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
+  }
+  alightPassenger(p,floor){
+    p.rideAccum+=this.t-p.lastBoard;
+    p.legIdx++;
+    if(p.legIdx>=p.legs.length){
+      p.totalT=this.t-p.arrival;
+      this.done.push(p);
+    }else{ // 方案三：1 楼换乘另一台电梯
+      const leg=p.legs[p.legIdx];
+      p.origin=leg.from;p.dest=leg.to;p.dir=Math.sign(leg.to-leg.from);
+      p.joinT=this.t;
+      p.needElev=this.scheme===3?this.legElev(leg):-1;
+      this.waiting[floor][p.dir].push(p);
+      const d=this.scheme===2?0:this.cfg.pressDelay;
+      this.pendingCalls.push({time:this.t+d,p});
+    }
+  }
+  /* ---- 主推进 ---- */
+  step(){
+    const cfg=this.cfg,dt=cfg.dt;
+    this.t+=dt;
+    // 新乘客到达
+    while(this.idx<this.schedule.length&&this.schedule[this.idx].arrival<=this.t)
+      this.joinQueue(this.schedule[this.idx++]);
+    // 到期的召唤登记（按钮延迟 / 感应补检）
+    for(let i=0;i<this.pendingCalls.length;){
+      const pc=this.pendingCalls[i];
+      if(pc.time<=this.t){this.registerCall(pc.p.origin,pc.p.dir,false,pc.p.needElev,pc.p.predDest||0);this.pendingCalls.splice(i,1);}
+      else i++;
+    }
+    // 方案二：误识别幽灵召唤
+    if(this.t>=this.nextGhost&&this.t<cfg.duration){
+      const f=1+Math.floor(this.rng()*cfg.floors);
+      const d=f===1?UP:(f===cfg.floors?DOWN:(this.rng()<0.5?UP:DOWN));
+      this.registerCall(f,d,true);
+      this.ghostCount++;
+      this.nextGhost=this.expDelay(cfg.fpPerMin);
+    }
+    // 周期运行最优求解器（微电脑重规划，每秒一次）
+    if(this.t>=this.nextReassign){
+      this.optimize();
+      this.nextReassign=this.t+1;
+    }
+    // 电梯推进
+    for(const e of this.elevators){
+      this.skipHallStopsIfFull(e);
+      if(e.state==="doors"){
+        e.doorT-=dt;
+        if(e.doorT<=0){if(e.stops.size)this.chooseTarget(e);else{e.state="idle";e.dir=0;}}
+      }else if(e.state==="moving"){
+        const stepLen=cfg.speed*dt,d=e.target-e.pos;
+        if(Math.abs(d)<=stepLen){e.pos=e.target;e.dist+=Math.abs(d);this.arrive(e);}
+        else{e.pos+=Math.sign(d)*stepLen;e.dist+=stepLen;}
+      }else if(e.stops.size){this.chooseTarget(e);}
+    }
+    // 采样队列长度
+    if(this.t>=this.nextSample){
+      let n=0;
+      for(let f=1;f<=cfg.floors;f++)n+=this.waiting[f][UP].length+this.waiting[f][DOWN].length;
+      this.queueHist.push({t:this.t,n});
+      this.nextSample=this.t+5;
+    }
+    // 完成判定
+    if(!this.finished&&this.idx>=this.schedule.length&&!this.pendingCalls.length){
+      let queuesEmpty=true;
+      for(let f=1;f<=cfg.floors&&queuesEmpty;f++)
+        if(this.waiting[f][UP].length||this.waiting[f][DOWN].length)queuesEmpty=false;
+      if(queuesEmpty&&this.elevators.every(e=>!e.onboard.length)){
+        this.finished=true;this.finishT=this.t;
+      }
+    }
+  }
+  totalWaiting(){
+    let n=0;
+    for(let f=1;f<=this.cfg.floors;f++)n+=this.waiting[f][UP].length+this.waiting[f][DOWN].length;
+    return n;
+  }
+}
+/* ================= 统计 ================= */
+function computeStats(sim){
+  const waits=sim.done.map(p=>p.waitAccum);
+  const rides=sim.done.map(p=>p.rideAccum);
+  const totals=sim.done.map(p=>p.totalT);
+  const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:0;
+  return{
+    n:sim.done.length,
+    avgWait:avg(waits),p95Wait:percentile(waits,95),maxWait:waits.length?Math.max(...waits):0,
+    avgRide:avg(rides),avgTotal:avg(totals),
+    dist:sim.elevators.reduce((s,e)=>s+e.dist,0),
+    stops:sim.elevators.reduce((s,e)=>s+e.stopCount,0),
+    ghosts:sim.ghostCount,mispredict:sim.mispredict
+  };
+}
+</script>
+
+<script>
+"use strict";
+/* ================= 实时可视化 ================= */
+let live=null;
+const cv=$("simCanvas"),ctx=cv.getContext("2d");
+
+function floorY(f,cfg,top,bottom,rowH){return bottom-(f-1)*rowH;}
+
+function drawSim(sim){
+  const cfg=sim.cfg,W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  const top=54,bottom=H-24,labelW=64;
+  const rowH=(bottom-top)/cfg.floors;
+  const nE=sim.elevCount;
+  const shaftW=Math.min(54,(W-labelW-60)/nE-14);
+  const totalW=nE*(shaftW+14)-14;
+  const x0=labelW+Math.max(0,(W-labelW-totalW)/2);
+  // 表头
+  ctx.fillStyle="#dfe5ee";ctx.font="13px Microsoft YaHei";ctx.textAlign="left";
+  ctx.fillText(SCH_NAMES[sim.scheme],14,22);
+  ctx.fillStyle="#8b96a8";
+  ctx.fillText("时间 "+Math.floor(sim.t/60)+":"+String(Math.floor(sim.t%60)).padStart(2,"0")+
+    " ｜ 已完成 "+sim.done.length+" 人 ｜ 等待 "+sim.totalWaiting()+" 人",14,40);
+  // 楼层线与编号
+  ctx.font="11px Consolas";ctx.textAlign="right";
+  for(let f=1;f<=cfg.floors;f++){
+    const y=floorY(f,cfg,top,bottom,rowH);
+    ctx.strokeStyle="#2e3542";ctx.beginPath();ctx.moveTo(labelW-8,y);ctx.lineTo(W-14,y);ctx.stroke();
+    ctx.fillStyle=f===1?"#ffcf5c":"#8b96a8";
+    ctx.fillText(f+"F",labelW-16,y+4);
+  }
+  // 等待乘客与召唤箭头
+  for(let f=1;f<=cfg.floors;f++){
+    const y=floorY(f,cfg,top,bottom,rowH);
+    const wU=sim.waiting[f][UP].length,wD=sim.waiting[f][DOWN].length,tot=wU+wD;
+    if(tot){
+      const maxDots=Math.min(tot,10);
+      for(let i=0;i<maxDots;i++){
+        ctx.fillStyle=i<wU?"#36b37e":"#ff8b00";
+        ctx.beginPath();ctx.arc(labelW+8+i*9,y-4,3,0,7);ctx.fill();
+      }
+      if(tot>10){ctx.fillStyle="#dfe5ee";ctx.textAlign="left";ctx.fillText("+"+(tot-10),labelW+8+90,y);}
+    }
+    for(const c of sim.calls.values()){
+      if(c.floor!==f)continue;
+      ctx.fillStyle=c.ghost?"#b36bd4":(c.dir===UP?"#36b37e":"#ff8b00");
+      const ax=x0-14,ay=y+(c.dir===UP?-2:2);
+      ctx.beginPath();
+      if(c.dir===UP){ctx.moveTo(ax,ay-5);ctx.lineTo(ax-4,ay+2);ctx.lineTo(ax+4,ay+2);}
+      else{ctx.moveTo(ax,ay+5);ctx.lineTo(ax-4,ay-2);ctx.lineTo(ax+4,ay-2);}
+      ctx.closePath();ctx.fill();
+    }
+  }
+  // 井道与轿厢
+  for(const e of sim.elevators){
+    const sx=x0+e.id*(shaftW+14);
+    ctx.strokeStyle="#3a4252";ctx.strokeRect(sx,top-rowH*0.4,shaftW,bottom-top+rowH*0.9);
+    const cy=floorY(Math.min(cfg.floors,Math.max(1,e.pos)),cfg,top,bottom,rowH);
+    const carH=Math.min(rowH*0.86,30);
+    ctx.fillStyle=e.state==="doors"?"#ffd166":(e.state==="moving"?"#4c9aff":"#5b6577");
+    ctx.fillRect(sx+3,cy-carH,shaftW-6,carH);
+    ctx.fillStyle="#14171c";ctx.font="bold 11px Consolas";ctx.textAlign="center";
+    let label=e.onboard.length+"/"+sim.cfg.capacity;
+    if(e.dir===UP)label="▲"+label;else if(e.dir===DOWN)label="▼"+label;
+    ctx.fillText(label,sx+shaftW/2,cy-carH/2+4);
+    ctx.fillStyle="#8b96a8";ctx.font="10px Microsoft YaHei";
+    ctx.fillText(sim.scheme===3?(e.id===0?"单号梯":"双号梯"):("电梯"+(e.id+1)),sx+shaftW/2,bottom+14);
+    if(e.onboard.length>=sim.cfg.capacity){
+      ctx.fillStyle="#ff5c5c";ctx.font="bold 10px Microsoft YaHei";
+      ctx.fillText("满员",sx+shaftW/2,cy-carH-4);
+    }
+  }
+}
+function updateLiveStats(sim){
+  const s=computeStats(sim);
+  $("liveStats").textContent=
+    "状态：" +(sim.finished?"✅ 全部乘客送达，模拟结束（用时 "+fmt(sim.finishT,0)+" s）":"运行中…")+"\n"+
+    "已服务 "+s.n+" 人 ｜ 平均等待 "+fmt(s.avgWait)+" s ｜ P95 等待 "+fmt(s.p95Wait)+" s ｜ 平均全程 "+fmt(s.avgTotal)+" s\n"+
+    "电梯累计行程 "+fmt(s.dist,0)+" 层 ｜ 停靠 "+s.stops+" 次"+(sim.sensor?" ｜ 幽灵召唤 "+s.ghosts+" 次":"")+(sim.scheme===4?" ｜ 目的层误预测 "+s.mispredict+" 人":"");
+}
+function frame(){
+  if(live&&live.running){
+    const steps=+$("playSpeed").value;
+    for(let i=0;i<steps;i++)live.sim.step();
+    drawSim(live.sim);updateLiveStats(live.sim);
+    if(live.sim.finished)live.running=false;
+  }
+  requestAnimationFrame(frame);
+}
+function startLive(){
+  const cfg=readCfg();
+  const scheme=+document.querySelector("input[name=scheme]:checked").value;
+  const sched=genSchedule(cfg,mulberry32(cfg.seed));
+  const sim=new Sim(cfg,scheme,mulberry32(cfg.seed*10+scheme),cloneSchedule(sched,scheme));
+  live={sim,running:true};
+}
+$("btnStart").onclick=()=>{if(live&&!live.sim.finished){live.running=true;}else startLive();};
+$("btnPause").onclick=()=>{if(live)live.running=false;};
+$("btnReset").onclick=()=>{live=null;ctx.clearRect(0,0,cv.width,cv.height);
+  $("liveStats").textContent="已重置。点击「开始」重新运行。";};
+
+/* ================= 图表绘制 ================= */
+function setupCtx(id){const c=$(id),x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);return[c,x];}
+function drawAxes(x,W,H,pad){
+  x.strokeStyle="#3a4252";x.beginPath();
+  x.moveTo(pad.l,pad.t);x.lineTo(pad.l,H-pad.b);x.lineTo(W-pad.r,H-pad.b);x.stroke();
+}
+function legend(x,series,W){
+  x.font="11px Microsoft YaHei";let lx=W-8;
+  x.textAlign="right";
+  for(let i=series.length-1;i>=0;i--){
+    const name=series[i].name,w=x.measureText(name).width;
+    x.fillStyle="#dfe5ee";x.fillText(name,lx,32);lx-=w+6;
+    x.fillStyle=series[i].color;x.fillRect(lx-10,23,10,10);lx-=20;
+  }
+}
+function drawBar(id,title,cats,series,yUnit){
+  const[c,x]=setupCtx(id),W=c.width,H=c.height,pad={l:44,r:14,t:42,b:44};
+  x.fillStyle="#dfe5ee";x.font="13px Microsoft YaHei";x.textAlign="left";x.fillText(title,10,16);
+  const maxV=Math.max(1e-9,...series.flatMap(s=>s.values))*1.15;
+  drawAxes(x,W,H,pad);
+  x.textAlign="right";x.fillStyle="#8b96a8";x.font="10px Consolas";
+  for(let i=0;i<=4;i++){
+    const v=maxV*i/4,y=H-pad.b-(H-pad.t-pad.b)*i/4;
+    x.fillText(fmt(v,0),pad.l-6,y+3);
+    x.strokeStyle="#232936";x.beginPath();x.moveTo(pad.l,y);x.lineTo(W-pad.r,y);x.stroke();
+  }
+  const gw=(W-pad.l-pad.r)/cats.length,bw=Math.min(26,(gw-14)/series.length);
+  cats.forEach((cat,ci)=>{
+    series.forEach((s,si)=>{
+      const v=s.values[ci],h=(H-pad.t-pad.b)*v/maxV;
+      const bx=pad.l+ci*gw+(gw-bw*series.length)/2+si*bw;
+      x.fillStyle=s.color;x.fillRect(bx,H-pad.b-h,bw-3,h);
+      x.fillStyle="#8b96a8";x.font="9px Consolas";x.textAlign="center";
+      if(v>0)x.fillText(fmt(v,0),bx+(bw-3)/2,H-pad.b-h-3);
+    });
+    x.fillStyle="#8b96a8";x.font="10px Microsoft YaHei";x.textAlign="center";
+    x.fillText(cat,pad.l+ci*gw+gw/2,H-pad.b+14);
+  });
+  x.fillStyle="#8b96a8";x.font="10px Microsoft YaHei";x.textAlign="center";
+  x.fillText(yUnit,W/2,H-4);
+  legend(x,series,W);
+}
+function drawLine(id,title,seriesList,xMax,yLabel){
+  const[c,x]=setupCtx(id),W=c.width,H=c.height,pad={l:44,r:14,t:42,b:40};
+  x.fillStyle="#dfe5ee";x.font="13px Microsoft YaHei";x.textAlign="left";x.fillText(title,10,16);
+  const yMax=Math.max(1e-9,...seriesList.flatMap(s=>s.points.map(p=>p.y)))*1.15;
+  drawAxes(x,W,H,pad);
+  x.textAlign="right";x.fillStyle="#8b96a8";x.font="10px Consolas";
+  for(let i=0;i<=4;i++){
+    const v=yMax*i/4,y=H-pad.b-(H-pad.t-pad.b)*i/4;
+    x.fillText(fmt(v,0),pad.l-6,y+3);
+    x.strokeStyle="#232936";x.beginPath();x.moveTo(pad.l,y);x.lineTo(W-pad.r,y);x.stroke();
+  }
+  x.textAlign="center";
+  for(let i=0;i<=6;i++){
+    const t=xMax*i/6,px=pad.l+(W-pad.l-pad.r)*i/6;
+    x.fillText(fmt(t,0),px,H-pad.b+14);
+  }
+  for(const s of seriesList){
+    x.strokeStyle=s.color;x.lineWidth=1.8;x.beginPath();
+    s.points.forEach((p,i)=>{
+      const px=pad.l+(W-pad.l-pad.r)*Math.min(1,p.x/xMax);
+      const py=H-pad.b-(H-pad.t-pad.b)*p.y/yMax;
+      i?x.lineTo(px,py):x.moveTo(px,py);
+    });
+    x.stroke();
+  }
+  x.lineWidth=1;
+  x.fillStyle="#8b96a8";x.font="10px Microsoft YaHei";x.textAlign="center";
+  x.fillText("时间（秒） ／ 纵轴："+yLabel,W/2,H-4);
+  legend(x,seriesList,W);
+}
+
+/* ================= 三方案对比 ================= */
+function renderResults(results,cfg){
+  $("results").style.display="block";
+  const rows=results.map(({scheme,stats:s})=>
+    `<tr><td><span class="tag" style="background:${SCH_COLORS[scheme]}"></span>${SCH_NAMES[scheme]}</td>
+     <td>${s.n}</td><td>${fmt(s.avgWait)}</td><td>${fmt(s.p95Wait)}</td><td>${fmt(s.maxWait)}</td>
+     <td>${fmt(s.avgRide)}</td><td>${fmt(s.avgTotal)}</td>
+     <td>${fmt(s.dist,0)}</td><td>${s.stops}</td>
+     <td>${(scheme===2||scheme===4)?s.ghosts:"-"}</td><td>${scheme===4?s.mispredict:"-"}</td></tr>`).join("");
+  $("tableWrap").innerHTML=
+    `<table><tr><th>方案（客流 ${results[0].sim.schedule.length} 人 / ${cfg.duration}s）</th>
+     <th>完成人数</th><th>平均等待(s)</th><th>P95等待(s)</th><th>最大等待(s)</th>
+     <th>平均乘梯(s)</th><th>平均全程(s)</th><th>总行程(层)</th><th>停靠次数</th><th>幽灵召唤</th><th>误预测(人)</th></tr>${rows}</table>`;
+  const series=k=>results.map(({scheme,stats})=>({name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],values:[stats[k]]}));
+  const mk=k=>results.map(({scheme,stats})=>({name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],values:[stats[k]].concat([])}));
+  drawBar("chartBar","关键时间指标对比（秒）",
+    ["平均等待","P95等待","最大等待","平均乘梯","平均全程"],
+    results.map(({scheme,stats:s})=>({name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],
+      values:[s.avgWait,s.p95Wait,s.maxWait,s.avgRide,s.avgTotal]})),"单位：秒");
+  // 等待时间直方图
+  const binW=15,binN=9;
+  const binLabels=Array.from({length:binN},(_,i)=>i===binN-1?(i*binW)+"+":(i*binW)+"-"+((i+1)*binW));
+  drawBar("chartHist","等待时间分布（人数）",binLabels,
+    results.map(({scheme,sim})=>{
+      const bins=Array(binN).fill(0);
+      for(const p of sim.done)bins[Math.min(binN-1,Math.floor(p.waitAccum/binW))]++;
+      return{name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],values:bins};
+    }),"等待秒数区间");
+  // 队列长度随时间
+  const qMax=Math.max(...results.map(r=>r.sim.queueHist.length?r.sim.queueHist[r.sim.queueHist.length-1].t:cfg.duration),cfg.duration);
+  drawLine("chartQueue","大厅等待人数随时间",
+    results.map(({scheme,sim})=>({name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],
+      points:sim.queueHist.map(p=>({x:p.t,y:p.n}))})),qMax,"等待人数");
+  // 平均等待随时间（60s 分桶，按送达时刻）
+  const buckets=Math.ceil(qMax/60);
+  drawLine("chartWaitT","平均等待时间随时间（60 秒桶）",
+    results.map(({scheme,sim})=>{
+      const sum=Array(buckets).fill(0),cnt=Array(buckets).fill(0);
+      for(const p of sim.done){const b=Math.min(buckets-1,Math.floor((p.arrival+p.totalT)/60));sum[b]+=p.waitAccum;cnt[b]++;}
+      const pts=[];
+      for(let b=0;b<buckets;b++)if(cnt[b])pts.push({x:b*60+30,y:sum[b]/cnt[b]});
+      return{name:SCH_NAMES[scheme],color:SCH_COLORS[scheme],points:pts};
+    }),qMax,"平均等待（秒）");
+  $("results").scrollIntoView({behavior:"smooth"});
+}
+$("btnCompare").onclick=()=>{
+  const cfg=readCfg();
+  $("liveStats").textContent="正在批量运行三种方案…";
+  setTimeout(()=>{
+    const sched=genSchedule(cfg,mulberry32(cfg.seed));
+    const results=[];
+    for(const scheme of [1,2,3,4]){
+      const sim=new Sim(cfg,scheme,mulberry32(cfg.seed*10+scheme),cloneSchedule(sched,scheme));
+      const capT=cfg.duration+3600;
+      while(!sim.finished&&sim.t<capT)sim.step();
+      results.push({scheme,sim,stats:computeStats(sim)});
+    }
+    renderResults(results,cfg);
+    $("liveStats").textContent="对比完成：四种方案使用同一随机种子生成的相同客流序列，调度均启用最优求解。";
+  },30);
+};
+frame();
+</script>
+</body>
+</html>
