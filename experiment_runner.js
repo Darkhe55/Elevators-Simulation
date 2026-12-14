@@ -4,8 +4,8 @@ const fs=require('fs');
 const os=require('os');
 // 支持参数：--seeds=10000 --fn=0.03 --fp=1 --acc=0.9 --wmin=2 --wmax=6 --wcap=5 --dm=2 --rate=12 --out=experiment_10k
 const ARG=Object.fromEntries(process.argv.slice(2).map(s=>s.replace(/^--/,"").split("=")));
-const BASE={floors:15,elevCount:2,capacity:10,speed:1.5,doorTime:5,perPerson:0.8,
-  ratePerMin:ARG.rate!==undefined?+ARG.rate:12,mode:"mix",duration:600,pressDelay:1.5,
+const BASE={floors:15,elevCount:2,capacity:10,speed:1.5,doorTime:3,perPerson:2,
+  ratePerMin:ARG.rate!==undefined?+ARG.rate:10,mode:"mix",duration:600,pressDelay:1.5,
   fpRate:ARG.fp!==undefined?+ARG.fp:0.01,
   fnRate:ARG.fn!==undefined?+ARG.fn:0.03,
   detectDelay:4,
@@ -92,7 +92,7 @@ for(let w=0;w<NW;w++){
 
 ## 实验设置
 - 实验次数：**${TOTAL} 个不同种子 × 4 方案 = ${TOTAL*4} 次仿真**（同种子内四方案共享同一客流序列）
-- 参数：15 层 / 双梯 / 载客 10 / 速度 1.5 层每秒 / 开关门 5s + 0.8s每人 / 门全行程 ${BASE.doorMove}s / 空停封顶 3s
+- 参数：15 层 / 双梯 / 载客 10 / 速度 1.5 层每秒 / 乘降 2s每人（先出后进）+ 最后乘客后保持 3s / 门全行程 ${BASE.doorMove}s / 空停封顶 3s
 - 客流：混合模式，泊松到达 ${BASE.ratePerMin} 人/分钟，步行 ${BASE.walkMin}-${BASE.walkMax}s，时长 600s；感应候客上限 ${BASE.waitForCap}s
 - 方案二/四：误识别 ${(BASE.fpRate*100)}%（按客流触发幽灵召唤），漏识别 ${(BASE.fnRate*100)}%（补检 4s）；方案四目的层预测准确率 ${BASE.accuracy*100}%
 - 耗时 ${((Date.now()-t0)/1000).toFixed(0)}s（${NW} 线程并行），原始数据见 ${OUT}.csv
