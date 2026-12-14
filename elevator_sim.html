@@ -499,7 +499,8 @@ class Sim{
   }
   /* 单名乘客登梯（排队依次进梯，每人 perPerson 秒） */
   boardOne(e,p){
-    const q=this.waiting[Math.round(e.pos)][p.dir];
+    const floor=Math.round(e.pos);
+    const q=this.waiting[floor][p.dir];
     const i=q.indexOf(p);if(i>=0)q.splice(i,1);
     p.waitingFlag=false;
     p.waitAccum+=this.t-p.joinT;p.lastBoard=this.t;
@@ -509,6 +510,15 @@ class Sim{
     let s=e.stops.get(stopF);
     if(!s){s={car:false,halls:[]};e.stops.set(stopF,s);}
     s.car=true;
+    // 方案四：乘客登梯后其预约即完成使命——厅召上的预测目的层随之移除，
+    // 仍候梯乘客的预约递补（避免已服务乘客的旧路线继续左右调度）
+    if(this.scheme===4){
+      const c=this.calls.get(this.callKey(floor,p.dir,p.needElev));
+      if(c&&c.predDest){
+        const still=this.waiting[floor][p.dir].find(w=>w.predDest);
+        c.predDest=still?still.predDest:0;
+      }
+    }
   }
   /* 登梯阶段结束：清理已服务召唤（队列未清空/容量不足的召唤重新挂起待分配） */
   finishBoarding(e){
@@ -600,12 +610,17 @@ class Sim{
     stop=e.stops.get(floor);
     if(stop&&!stop.car&&!stop.halls.length)e.stops.delete(floor);
   }
-  alightPassenger(p,floor){
+  alightPassenger(p,floor,e){
     p.rideAccum+=this.t-p.lastBoard;
     p.legIdx++;
     if(p.legIdx>=p.legs.length){
       p.totalT=this.t-p.arrival;
       this.done.push(p);
+      // 方案四：乘客到达其指定楼层后预约立即移除——重算轿厢停层标记，
+      // 清除该乘客残留的错误预测停层（否则电梯会去空停一次"幻影停层"）
+      if(this.scheme===4&&e){
+        for(const[f,s]of e.stops)if(s.car)s.car=e.onboard.some(q=>(q.predDest||q.dest)===f);
+      }
       // 出口感应：乘客离梯后步行离开走廊，传感器识别其离开方向（不触发召唤）
       const walkOut=this.cfg.walkMin+this.rng()*(this.cfg.walkMax-this.cfg.walkMin);
       this.leaving.push({ready:this.t+walkOut,walkT:walkOut,p,floor});
@@ -666,7 +681,7 @@ class Sim{
         }else if(e.doorPhase==="alight"){ // 先出：乘客依次离梯
           e.phaseT-=dt;
           if(e.phaseT<=0){
-            this.alightPassenger(e.alightQ.shift(),Math.round(e.pos));
+            this.alightPassenger(e.alightQ.shift(),Math.round(e.pos),e);
             e.lastActivity=this.t;
             if(e.alightQ.length>0)e.phaseT=cfg.perPerson;
             else{e.doorPhase="board";e.phaseT=cfg.perPerson;}
